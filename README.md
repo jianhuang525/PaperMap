@@ -2,6 +2,19 @@
 
 PaperMap 为 Windows 上的 Freeplane 增加本地 PDF 阅读侧栏。选中导图节点即可查看对应段落、整图、子图解读和作者原图注。PDF 标记仅用于显示，不改写原文件。
 
+## 下载和回退
+
+[下载最新版 Windows x64 安装包](https://github.com/jianhuang525/PaperMap/releases/latest) · [所有版本](https://github.com/jianhuang525/PaperMap/releases) · [1.1.0 安装程序](https://github.com/jianhuang525/PaperMap/releases/download/v1.1.0/PaperMap-1.1.0-win64-Setup.exe)
+
+在 Release 页的 Assets 中下载同一版本的 `.exe` 和 `.exe.sha256`。安装程序内含 Java 运行环境。1.1.0 未作代码签名。在下载目录打开 PowerShell，核对以下两行输出的哈希值，一致后再安装。
+
+```powershell
+Get-FileHash .\PaperMap-1.1.0-win64-Setup.exe -Algorithm SHA256
+Get-Content .\PaperMap-1.1.0-win64-Setup.exe.sha256
+```
+
+从 1.1.0 起保留各版安装包。回退前请保存并备份导图、图版、定位表和 PDF，退出 PaperMap 后卸载当前程序，再安装目标版。换电脑时，请另行迁移资料并检查 PDF 路径。每版的 Source code 压缩包可用于修改对应版本。
+
 ## 文件与隐私
 
 本仓库维护阅读组件、Windows 启动器、定位生成器和安装脚本。用户导图、论文、提取的文字、定位表与机器配置不属于源码，均不入库。普通 Freeplane 导图也可编辑。只有带匹配定位表的导图才会联动原文。
@@ -39,3 +52,29 @@ git switch -c feature/reading-layout origin/release/v1.1.0
 ```
 
 [查看版本差异说明](CHANGELOG.md)
+
+## 发布新版本
+
+每次正式更新都发布同一版本的源码、Windows x64 安装程序和 SHA256。保留已有版本分支、标签和附件。以下命令在仓库根目录用 PowerShell 7 运行。
+
+1. 从 GitHub 的 `main` 开始，更新版本号、组件清单和 `CHANGELOG.md` 中的 `## X.Y.Z` 小节。核对变更和许可，只提交审核过的代码和文档。将提交同步到 `main`，在该提交的干净副本中按上文构建、测试，检查安装包内容及安装效果。
+2. 生成或检查校验文件。默认只做本地检查，已有同名校验文件不一致时会停止。
+
+```powershell
+$version = ((Select-String -Path ./src/MANIFEST.MF -Pattern '^Bundle-Version: (.+)$').Matches[0].Groups[1].Value).Trim()
+./src/release.ps1 -Version $version -Mode Prepare
+```
+
+3. 发布新版本。若当前会话已有本仓库可写的 `GH_TOKEN`，可使用以下命令。脚本核对本地提交与 GitHub `main` 的文件树，检查版本递增，建立或核对 `release/vX.Y.Z` 分支，在草稿中核验两个附件的名称、大小和 SHA256，随后发布同一提交的 `vX.Y.Z` 并核对 Latest。脚本不保存凭据，不强推，也不替换旧附件。
+
+```powershell
+./src/release.ps1 -Version $version -Mode Publish
+```
+
+也可直接用 GitHub 网页发布。先从已核对的提交创建版本分支，再在 [Releases](https://github.com/jianhuang525/PaperMap/releases) 中以该分支为目标创建同名版本标签 `vX.Y.Z`。填写本版更新说明，把两个文件添加到 Assets。若上传中断，先检查原草稿，仅补齐缺失附件。确认内容后发布正式版。
+
+4. 用以下命令独立复核公开版本。它无需登录，优先使用本地对应版本标签，没有该标签时使用当前提交。核验历史版本时，请将 `$version` 设为目标版本并备好同版安装包与校验文件。
+
+```powershell
+./src/release.ps1 -Version $version -Mode Verify
+```
