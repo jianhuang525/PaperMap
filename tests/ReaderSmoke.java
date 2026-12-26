@@ -33,9 +33,70 @@ public final class ReaderSmoke {
     static void click(String label)throws Exception{
         SwingUtilities.invokeAndWait(()->((JButton)lookup(panel,label)).doClick());
     }
+    private static final String[] heads={"研究目的","关键现象","生物学解释","跨图联读","他人解读","独立判断","科研借鉴"};
+    private static final String[] bodies={
+        "停用补充剂后，菌群差异能维持多久？",
+        "两组差距在干预末期最大，停用后缩小。",
+        "作者推测菌群响应可能依赖持续的底物供给。",
+        "图 2b 中同一批人的代谢物水平也回落。",
+        "评论者提出采样间隔可能掩盖短期波动（S3）。",
+        "两项指标同步回落，仍无法判断谁先改变。",
+        "在停用前后对同一人加密配对采样，比较恢复顺序。"
+    };
+    private static String noteText(String separator,String between){
+        StringBuilder b=new StringBuilder();
+        for(int i=0;i<heads.length;i++){
+            if(i>0)b.append(between);
+            b.append(heads[i]).append(separator).append(bodies[i]);
+        }
+        return b.toString();
+    }
+    private static void layout(Container p){
+        p.doLayout();
+        for(Component c:p.getComponents())if(c instanceof Container q)layout(q);
+    }
+    private static void checkNotes(int w,String note){
+        JPanel p=ReadingNotes.create(note,w);
+        if(p==null)throw new AssertionError("No groups");
+        p.setSize(p.getPreferredSize());layout(p);
+        int i=0,groups=0;
+        for(Component c:p.getComponents())if(c instanceof JPanel group){
+            if(group.getComponentCount()!=new int[]{2,3,2}[groups++])throw new AssertionError("Reading groups");
+            for(Component child:group.getComponents()){
+                JPanel row=(JPanel)child;
+                JTextArea key=(JTextArea)row.getComponent(0), text=(JTextArea)row.getComponent(1);
+                if(!heads[i].equals(key.getText())||!bodies[i++].equals(text.getText())
+                        ||!key.getFont().isBold()||text.getFont().isBold()||text.isEditable()
+                        ||key.getBounds().intersects(text.getBounds()))throw new AssertionError("Wrong note style");
+                for(JTextArea a:List.of(key,text)){
+                    if(a.getWidth()<=0||a.getHeight()<=0||a.getX()+a.getWidth()>row.getWidth())
+                        throw new AssertionError("Overflow: "+w+" "+a.getBounds());
+                    try {
+                        var end=a.modelToView2D(a.getDocument().getLength());
+                        if(end==null||end.getMaxY()>a.getHeight()+1)throw new AssertionError("Clipped at "+w+": "+a.getText());
+                    }catch(javax.swing.text.BadLocationException err){throw new AssertionError(err);}
+                }
+            }
+        }
+        if(i!=7||groups!=3)throw new AssertionError("Missing label or group");
+    }
+    private static void checkReadings(){
+        for(int w:List.of(230,340,500,770)){
+            checkNotes(w,noteText("　","\n"));
+            checkNotes(w,noteText("\n","\n\n"));
+            checkNotes(w,noteText("：","\n"));
+        }
+        if(ReadingNotes.create("研究目的是比较个体。\n普通段落",360)!=null)throw new AssertionError("Prose mistaken for labels");
+        if(ReadingNotes.create("目的与现象　两个条件\n解释与联读　观察差异\n判断与借鉴　尚待验证",360)==null)
+            throw new AssertionError("Legacy reading");
+        JPanel mixed=ReadingNotes.create("Fig. 1a\n【研究目的】原样显示 <b>标记</b>\n**科研借鉴**　为两组保留对照。",360);
+        if(mixed==null||mixed.getComponentCount()!=5)throw new AssertionError("Caption or labels missing");
+        System.out.println("PASS: seven labels, three groups, plain text, legacy formats and narrow layout");
+    }
     public static void main(String[] args)throws Exception{
+        SwingUtilities.invokeAndWait(ReaderSmoke::checkReadings);
         Path base=Files.createTempDirectory("papermap-qa-");
-        Path doc=base.resolve("fixture.pdf"),dir=Files.createDirectory(base.resolve("图版"));
+        Path doc=base.resolve("示例 01.pdf"),dir=Files.createDirectory(base.resolve("图版"));
         Path refs=dir.resolve("sample.阅读定位.tsv"),map=base.resolve("sample.mm");
         try{
             try(PDDocument pdf=new PDDocument()){
@@ -43,8 +104,9 @@ public final class ReaderSmoke {
             }
             String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(doc)));
             String zone="S1|1|0,0,1,1|F|~S1|1|0,.5,1,.9|C|~S1|2|0,0,1,1|R|.1,.2,.7,.3";
-            Files.write(refs,List.of("PaperMap\t1\ttest","D\tS1\t2\t"+digest+"\t"+doc,
-                "N\tID_a\t整图定位\tTest\tExample\tObservation\t"+zone+"\t"));
+            Files.write(refs,List.of("PaperMap\t1\ttest","D\tS1\t2\t"+digest+"\t../"+doc.getFileName(),
+                "D\tS2\t2\t"+digest+"\t"+doc,
+                "N\tID_a\t整图定位\tTest\tExample\t"+noteText("　","\\n")+"\t"+zone+"~S2|1|0,0,1,1|R|\t"));
             SwingUtilities.invokeAndWait(()->{
                 panel=new PaperPanel();panel.setSize(730,800);panel.doLayout();
                 panel.select(map.toFile(),"ID_a","Example");

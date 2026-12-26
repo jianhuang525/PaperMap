@@ -29,7 +29,7 @@ def index_map(map_file, record_file, side_file, output):
     refs={q['id']:q for q in doc['quotes']}
     refs.update(ext['quotes'])
     refs.update(ext.get('reading_quotes',{}))
-    annotations=ext.get('result_reading',{})
+    annotations={**ext.get('result_reading',{}),**doc.get('result_reading',{})}
     additional=ext.get('result_targets',{})
     legend_at={};legend_text={}
     for figno,src in ext['figure_captions'].items():
@@ -196,7 +196,7 @@ def index_map(map_file, record_file, side_file, output):
             if sid and num:
                 first=int(num[1]);last=int(num[2] or num[1])
                 valid(1<=first<=last<=files[sid][1],'Table location invalid')
-                return '附表',title[k],p['mapping'],p['observation']+'\n'+p['boundary'],[region(sid,i,'0.050,0.050,0.950,0.950','T') for i in range(first,last+1)],[]
+                return '附表',title[k],p['mapping'],reading(pid,p),[region(sid,i,'0.050,0.050,0.950,0.950','T') for i in range(first,last+1)],[]
         if k.startswith('group-'):
             figs={panels[z]['figure'] for v in nodes[k].iter('node') if (z:=panel_key(resolve(v.get('ID')[3:]))) in captions}
             if len(figs)==1:return whole(next(iter(figs)))

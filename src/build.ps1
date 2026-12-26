@@ -17,7 +17,7 @@ foreach($name in @('core','doc','plugins','resources','runtime','scripts','flatl
 foreach($d in @("$module\lib","$module\META-INF",$classes)){$null=[IO.Directory]::CreateDirectory($d)}
 [IO.File]::WriteAllText("$module\META-INF\MANIFEST.MF",[IO.File]::ReadAllText("$src\MANIFEST.MF").TrimEnd()+"`r`n`r`n",[Text.Encoding]::ASCII)
 Copy-Item -LiteralPath $PdfBox -Destination "$module\lib\pdfbox.jar"
-& "$app\runtime\bin\javac.exe" -encoding UTF-8 -cp "$app\framework.jar;$app\freeplanelauncher.jar;$app\core\org.freeplane.core\lib\*;$PdfBox" -d $classes "$src\Activator.java" "$src\PaperPanel.java" "$src\Workspace.java"
+& "$app\runtime\bin\javac.exe" -encoding UTF-8 -cp "$app\framework.jar;$app\freeplanelauncher.jar;$app\core\org.freeplane.core\lib\*;$PdfBox" -d $classes "$src\Activator.java" "$src\PaperPanel.java" "$src\ReadingNotes.java" "$src\Workspace.java"
 if($LASTEXITCODE){throw 'javac'}
 & "$app\runtime\bin\jar.exe" --create --file "$module\lib\paper.jar" -C $classes .
 & $Python -B -X utf8 "$src\package.py" icon

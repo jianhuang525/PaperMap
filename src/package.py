@@ -25,7 +25,7 @@ dep=app/'plugins/org.freeplane.plugin.paperreader/lib/pdfbox.jar'
 assert digest(dep)=='28948291a7d6addb91a158292f2e9348d2143720e25a9c87c91bbdd4b088475f'
 docs=app/'PaperMap';docs.mkdir(exist_ok=True)
 sd=docs/'src';sd.mkdir(exist_ok=True)
-for name in ['PaperPanel.java','Workspace.java','Activator.java','PaperMap.cs','MANIFEST.MF','setup.nsi','package.py','pdf_positions.py','build.ps1','COPYING.txt']:
+for name in ['PaperPanel.java','ReadingNotes.java','Workspace.java','Activator.java','PaperMap.cs','MANIFEST.MF','setup.nsi','package.py','pdf_positions.py','build.ps1','COPYING.txt']:
  if (src/name).is_file():shutil.copyfile(src/name,sd/name)
 for name in ('使用说明.md','组件来源.txt'):
  if (src/name).is_file():shutil.copyfile(src/name,docs/name)

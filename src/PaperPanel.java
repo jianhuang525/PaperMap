@@ -221,15 +221,24 @@ final class PaperPanel extends JPanel {
         scroll.getViewport().setViewPosition(new Point(0,Math.min(bottom,Math.max(0,first.getY()-10))));
         tracking=false;
     }
+    private boolean structuredNotes(int width){
+        JPanel group=ReadingNotes.create(current.notes,width);
+        if(group==null)return false;
+        paper.add(group);
+        paper.add(Box.createVerticalStrut(10));
+        return true;
+    }
     private void explain(int width,Zone z){
         if(current.notes.isBlank() && current.desc.isBlank())return;
         int i=paper.getComponentCount();
         if(current.mode.equals("整图定位")){
-            String[] parts=current.notes.split("\\n\\n");
-            for(String part:parts){
-                int sep=part.indexOf('\n');
-                if(parts.length>1 && sep>0 && sep<30)details(part.substring(0,sep),part.substring(sep+1),false,width);
-                else details("结果解读",part,false,width);
+            if(!structuredNotes(width)){
+                String[] parts=current.notes.split("\\n\\n");
+                for(String part:parts){
+                    int sep=part.indexOf('\n');
+                    if(parts.length>1 && sep>0 && sep<30)details(part.substring(0,sep),part.substring(sep+1),false,width);
+                    else details("结果解读",part,false,width);
+                }
             }
             details("读图说明",current.desc,false,width);
         }else{
@@ -287,6 +296,23 @@ final class PaperPanel extends JPanel {
         if(v.length!=4 || !Arrays.stream(v).allMatch(d->d>=0&&d<=1) || v[2]<=v[0] || v[3]<=v[1])throw new IllegalArgumentException("定位坐标无效");
         return v;
     }
+    // A portable path is relative to the descriptor in 图版, never to the working directory.
+    private static Path pdfPath(Path table, String raw) throws IOException {
+        if(raw.isBlank() || !raw.toLowerCase(Locale.ROOT).endsWith(".pdf"))
+            throw new IOException("定位表中的 PDF 文件名无效。");
+        String portable=raw.replace('\\','/');
+        boolean drive=portable.matches("(?i)^[a-z]:/.*");
+        if(portable.startsWith("/") || portable.indexOf(':',drive ? 2 : 0)>=0)
+            throw new IOException("定位表只支持本地 PDF 的相对路径或完整盘符路径。");
+        try {
+            Path part=Path.of(portable);
+            if(drive != part.isAbsolute() || (!drive && part.getRoot()!=null))
+                throw new IOException("定位表中的 PDF 路径格式不正确。");
+            return (drive ? part : table.toAbsolutePath().getParent().resolve(part)).normalize();
+        } catch(InvalidPathException ex) {
+            throw new IOException("定位表中的 PDF 路径含有无效字符。",ex);
+        }
+    }
     private static Library load(Path source) throws IOException{
         String stem=source.getFileName().toString().replaceFirst("(?i)\\.mm$","");
         Path file=source.getParent().resolve("图版").resolve(stem+".阅读定位.tsv");
@@ -299,9 +325,10 @@ final class PaperPanel extends JPanel {
             while((line=in.readLine())!=null){
                 String[] col=line.split("\t",-1);
                 if(col[0].equals("D")){
-                    String raw=col[4];
-                    if(!raw.matches("(?i)^[a-z]:[\\\\/].*\\.pdf$")||raw.indexOf(':',2)>=0||!col[3].matches("(?i)[0-9a-f]{64}"))throw new IOException("索引中的 PDF 路径无效");
-                    files.put(col[1],new Source(col[1],Integer.parseInt(col[2]),col[3],Path.of(raw)));
+                    if(col.length != 5 || !col[3].matches("(?i)[0-9a-f]{64}"))
+                        throw new IOException("定位表中原件记录不完整，请检查 PDF 校验值。");
+                    Path pdf=pdfPath(file, col[4]);
+                    files.put(col[1],new Source(col[1],Integer.parseInt(col[2]),col[3],pdf));
                 }else if(col[0].equals("N")){
                     List<Zone> list=new ArrayList<>();
                     for(String region:col[6].split("~")){
@@ -452,7 +479,7 @@ final class PaperPanel extends JPanel {
             if(linked)pin(part,cap,z);
             Surface surface=new Surface(s,width,zoom);surface.setAlignmentX(0);paper.add(surface);
             paper.add(Box.createVerticalStrut(12));
-            if(linked && part.equals("整图"))explain(width,z);
+            if(linked && part.equals("整图") && !sectionAt.containsKey("结果解读"))explain(width,z);
         }
         if(linked){
             for(var pair:tabs.entrySet()){
@@ -463,7 +490,9 @@ final class PaperPanel extends JPanel {
         if(!original&&!linked){
             if(current.mode.equals("整图定位"))details("子图说明",current.desc,false,width);
             if(current.mode.equals("附表"))details("表格说明",current.desc,false,width);
-            details("核读说明",current.notes,false,width);
+            boolean hasReading=current.mode.equals("附表")||current.mode.equals("整图定位");
+            if(!hasReading || !structuredNotes(width))
+                details("核读说明",current.notes,false,width);
             if(current.mode.equals("整图"))details("作者原图注",current.quote,true,width);
             if(current.mode.equals("整图定位"))details("英文图注与原文摘录",current.quote,true,width);
         }
