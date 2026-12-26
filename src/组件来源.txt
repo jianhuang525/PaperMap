@@ -1,0 +1,11 @@
+PaperMap 1.0.0 local Windows integration
+The PaperMap extension, launcher, integration scripts and installer sources in src are available under GPL-2.0-or-later.
+Freeplane 1.13.5, Freeplane Project. Core and upstream plugins unchanged.
+Upstream revision 6135d1a8e181b15a4db466dca0e2995c6058038c
+https://github.com/freeplane/freeplane/tree/6135d1a8e181b15a4db466dca0e2995c6058038c
+Original notices, including Freeplane-COPYING.txt, licenses in JARs and runtime/legal, are retained.
+Apache PDFBox 3.0.6. https://pdfbox.apache.org/  See PDFBox-LICENSE.txt and PDFBox-NOTICE.txt.
+https://repo.maven.apache.org/maven2/org/apache/pdfbox/pdfbox-app/3.0.6/pdfbox-app-3.0.6.jar
+PDFBox app SHA256 28948291A7D6ADDB91A158292F2E9348D2143720E25A9C87C91BBDD4B088475F
+Bundled Java runtime 21.0.11 from the Freeplane distribution. Packaging tool NSIS 3.10.
+This is a custom local integration. It is not an official Freeplane release. Before redistributing, verify the complete corresponding sources and distribution obligations of all bundled components.

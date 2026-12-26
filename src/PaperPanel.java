@@ -1,0 +1,411 @@
+package local.papermap;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.PDFRenderer;
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.*;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
+
+final class PaperPanel extends JPanel {
+    static final Color WHITE=Color.WHITE, INK=new Color(0x1B3239), ACCENT=new Color(0x006960), SOFT=new Color(0xEDF2F1), DIM=new Color(0x587174);
+    static final float FONT_SCALE=Math.max(1f,Math.min(1.55f,UIManager.getFont("Label.font").getSize2D()/12f));
+    static final Font NORMAL=new Font("Microsoft YaHei",Font.PLAIN,14);
+    static final double[] ALL={0,0,1,1};
+    record Source(String id,int pages,String sha,Path file){}
+    record Zone(String sid,int page,double[] clip,String type,List<double[]> marks){}
+    record Entry(String mode,String title,String desc,String notes,List<Zone> zones,String quote){}
+    record Sheet(Zone z,BufferedImage image){}
+    record Library(Map<String,Source> files,Map<String,Entry> entries){}
+    private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"PaperMap-PDF");t.setDaemon(true);return t;});
+    private final Map<String,PDDocument> docs=new HashMap<>();
+    private final LinkedHashMap<String,BufferedImage> cache=new LinkedHashMap<>(6,.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<String,BufferedImage> e){return size()>4;}
+    };
+    private final JLabel type=label("论文阅读",12,true,ACCENT);
+    private final JTextArea title=new JTextArea("打开导图，点选节点");
+    private final JLabel counter=label("—",12,false,DIM),percent=label("适宽",12,true,ACCENT);
+    private final JPanel paper=box(SOFT);
+    private final JPanel sections=new JPanel(new GridLayout(1,4,4,0));
+    private final Map<String,Component> sectionAt=new LinkedHashMap<>();
+    private final Map<String,Zone> sectionSource=new HashMap<>();
+    private final Map<String,JButton> tabs=new LinkedHashMap<>();
+    private String here="整图";
+    private final JScrollPane scroll=new JScrollPane(paper);
+    private final JButton back=button("定位","回到导图选中的段落或组图"),prev=button("‹","上一页"),next=button("›","下一页");
+    private final JButton minus=button("−","缩小"),plus=button("+","放大"),full=button("原页","查看完整 PDF 页面");
+    private final JButton fit=button("适宽","按栏宽显示"), open=button("打开 PDF","打开本机 PDF 文件");
+    private final JToggleButton overlay=new JToggleButton("标记",true);
+    private final javax.swing.Timer resize;
+    private volatile int workId=0;
+    private int libraryId=0;
+    private File map;
+    private String last="",labelText="";
+    private Library book;
+    private Entry current;
+    private List<Zone> visible=List.of();
+    private String sid="";
+    private int page=1;
+    private boolean original=false;
+    private double zoom=1;
+    private boolean manual=false;
+    private static JLabel label(String t,int sz,boolean bold,Color color){
+        JLabel a=new JLabel(t);a.putClientProperty("html.disable",Boolean.TRUE);
+        a.setFont(NORMAL.deriveFont(bold?Font.BOLD:Font.PLAIN,sz*FONT_SCALE));a.setForeground(color);return a;
+    }
+    private static JPanel box(Color color){
+        JPanel p=new JPanel();p.setBackground(color);p.setLayout(new BoxLayout(p,BoxLayout.Y_AXIS));return p;
+    }
+    private static JPanel row(Color c){
+        JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,4,3));p.setBackground(c);return p;
+    }
+    private static JButton button(String text,String tip){
+        JButton b=new JButton(text);b.setFont(NORMAL.deriveFont(13f*FONT_SCALE));b.setToolTipText(tip);
+        b.setMargin(new Insets(4,9,4,9));b.setFocusable(false);b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));return b;
+    }
+    private static JPanel note(String label,String txt,boolean serif){
+        JPanel unit=new JPanel(new BorderLayout(0,7));unit.setBackground(WHITE);
+        unit.setBorder(new EmptyBorder(14,17,16,17));unit.setAlignmentX(0f);
+        unit.add(label(label,13,true,ACCENT),BorderLayout.NORTH);
+        JTextArea area=new JTextArea(txt);area.setWrapStyleWord(true);area.setLineWrap(true);
+        area.setEditable(false);area.setBorder(null);area.setBackground(WHITE);area.setForeground(INK);
+        area.setFont(serif?new Font(Font.SERIF,Font.PLAIN,Math.round(17*FONT_SCALE)):NORMAL.deriveFont(15f*FONT_SCALE));
+        area.setCaretPosition(0);
+        unit.add(area,BorderLayout.CENTER);
+        return unit;
+    }
+    private void details(String label,String text,boolean serif,int width){
+        if(text==null||text.isBlank())return;
+        JPanel p=note(label,text,serif);
+        JTextArea a=(JTextArea)((BorderLayout)p.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        a.setSize(Math.max(120,width-38),Short.MAX_VALUE);
+        int h=a.getPreferredSize().height+Math.round(70*FONT_SCALE);
+        p.setPreferredSize(new Dimension(width,h));p.setMaximumSize(new Dimension(width,h));p.setMinimumSize(new Dimension(width,h));
+        paper.add(p);paper.add(Box.createVerticalStrut(10));
+    }
+    PaperPanel(){
+        super(new BorderLayout());setMinimumSize(new Dimension(360,240));setBackground(WHITE);
+        setPreferredSize(new Dimension(545,650));
+        JPanel header=box(WHITE);header.setBorder(new EmptyBorder(11,13,5,13));
+        JPanel line=new JPanel(new BorderLayout());line.setBackground(WHITE);line.add(type,BorderLayout.WEST);line.add(open,BorderLayout.EAST);
+        line.setAlignmentX(0);header.add(line);
+        title.setFont(NORMAL.deriveFont(Font.BOLD,16f*FONT_SCALE));title.setForeground(INK);title.setEditable(false);title.setBackground(WHITE);
+        title.setLineWrap(true);title.setWrapStyleWord(true);title.setBorder(new EmptyBorder(4,2,0,0));
+        title.setAlignmentX(0);header.add(title);header.add(Box.createVerticalStrut(7));
+        JPanel pages=row(WHITE);pages.setAlignmentX(0);
+        for(Component b:new Component[]{back,full,prev,counter,next})pages.add(b);
+        header.add(pages);
+        JPanel zoomer=row(WHITE);zoomer.setAlignmentX(0);
+        overlay.setFont(NORMAL.deriveFont(13f*FONT_SCALE));overlay.setFocusable(false);overlay.setToolTipText("显示或隐藏高亮和子图框");
+        for(Component b:new Component[]{minus,percent,plus,fit,overlay})zoomer.add(b);
+        header.add(zoomer);
+        sections.setBackground(WHITE);sections.setAlignmentX(0f);
+        sections.setBorder(new EmptyBorder(4,3,6,3));
+        for(String text:List.of("整图","结果解读","原图注","对应正文")){
+            JButton tab=button(text,"滚动至"+text);
+            tab.setFont(NORMAL.deriveFont(12f*FONT_SCALE));
+            tab.setMargin(new Insets(5,2,5,2));
+            tab.addActionListener(e->jump(text));tabs.put(text,tab);sections.add(tab);
+        }
+        sections.setVisible(false);header.add(sections);add(header,BorderLayout.NORTH);
+        paper.setBorder(new EmptyBorder(14,14,20,14));scroll.setBorder(null);scroll.getViewport().setBackground(SOFT);
+        scroll.getVerticalScrollBar().setUnitIncrement(32);scroll.getHorizontalScrollBar().setUnitIncrement(30);
+        add(scroll,BorderLayout.CENTER);
+        back.addActionListener(e->focus());full.addActionListener(e->pageAt(page));prev.addActionListener(e->pageAt(page-1));next.addActionListener(e->pageAt(page+1));
+        plus.addActionListener(e->zoom(1.22));minus.addActionListener(e->zoom(1/1.22));fit.addActionListener(e->{zoom=1;render(false);});
+        open.addActionListener(e->choose());overlay.addActionListener(e->render(false));
+        resize=new javax.swing.Timer(150,e->{if(!visible.isEmpty())render(false);});resize.setRepeats(false);
+        scroll.getViewport().addComponentListener(new ComponentAdapter(){int w;
+          public void componentResized(ComponentEvent e){int n=e.getComponent().getWidth();if(Math.abs(n-w)>4){w=n;resize.restart();}}});
+        message("PDF 阅读","选中导图中的文字或图号查看对应证据。也可手动打开本机 PDF。");
+    }
+    private void pin(String name,Component c,Zone source){
+        sectionAt.putIfAbsent(name,c);sectionSource.putIfAbsent(name,source);
+    }
+    private void jump(String name){
+        Component first=sectionAt.get(name);Zone z=sectionSource.get(name);
+        if(first==null||z==null||original||current==null||!first.isShowing())return;
+        here=name;
+        sid=z.sid;page=z.page;
+        counter.setText(page+" / "+book.files.get(sid).pages);
+        prev.setEnabled(page>1);next.setEnabled(page<book.files.get(sid).pages);
+        int bottom=Math.max(0,paper.getHeight()-scroll.getViewport().getHeight());
+        scroll.getViewport().setViewPosition(new Point(0,Math.min(bottom,Math.max(0,first.getY()-10))));
+        for(var pair:tabs.entrySet())pair.getValue().setForeground(name.equals(pair.getKey())?ACCENT:INK);
+    }
+    private void explain(int width,Zone z){
+        if(current.notes.isBlank() && current.desc.isBlank())return;
+        int i=paper.getComponentCount();
+        if(current.mode.equals("整图定位")){
+            String[] parts=current.notes.split("\\n\\n");
+            for(String part:parts){
+                int sep=part.indexOf('\n');
+                if(parts.length>1 && sep>0 && sep<30)details(part.substring(0,sep),part.substring(sep+1),false,width);
+                else details("结果解读",part,false,width);
+            }
+            details("读图说明",current.desc,false,width);
+        }else{
+            details("组图导读",current.notes,false,width);
+        }
+        if(paper.getComponentCount()>i)pin("结果解读",paper.getComponent(i),z);
+    }
+    private void zoom(double f){zoom=Math.max(.55,Math.min(3.5,zoom*f));render(false);}
+    private int available(){return Math.max(230,scroll.getViewport().getWidth()-38);}
+    private void message(String status,String text){
+        paper.removeAll();details(status,text,false,available());paper.revalidate();paper.repaint();
+        if(visible.isEmpty())sections.setVisible(false);
+    }
+    private void update(){
+        Source f=book==null?null:book.files.get(sid);
+        boolean ok=f!=null&&!visible.isEmpty();
+        prev.setEnabled(ok&&page>1);next.setEnabled(ok&&page<f.pages);
+        full.setEnabled(ok&&!original);back.setEnabled(manual?map!=null:current!=null&&!current.zones.isEmpty());
+        for(AbstractButton b:List.of(minus,plus,fit,overlay))b.setEnabled(ok);
+        counter.setText(ok?page+" / "+f.pages:"—");
+        percent.setText(Math.round(zoom*100)+"%");
+        type.setText(!ok?"论文阅读":(manual?"本机 PDF":sid.equals("S1")?"主文":"补充材料")+"   /   "+(original?"原始页":current.mode));
+    }
+    private void heading(String s){
+        String t=s.replace('\n',' ').strip();title.setText(t);title.setToolTipText(t);
+        title.setMinimumSize(new Dimension(100,35));title.setMaximumSize(new Dimension(9000,Math.round(60*FONT_SCALE)));
+        title.setPreferredSize(new Dimension(280,Math.round((t.length()>23?57:34)*FONT_SCALE)));title.setCaretPosition(0);
+    }
+    private static double[] rect(String a){
+        double[] v=Arrays.stream(a.split(",")).mapToDouble(Double::parseDouble).toArray();
+        if(v.length!=4 || !Arrays.stream(v).allMatch(d->d>=0&&d<=1) || v[2]<=v[0] || v[3]<=v[1])throw new IllegalArgumentException("定位坐标无效");
+        return v;
+    }
+    private static Library load(Path source) throws IOException{
+        String stem=source.getFileName().toString().replaceFirst("(?i)\\.mm$","");
+        Path file=source.getParent().resolve("图版").resolve(stem+".阅读定位.tsv");
+        if(!Files.isRegularFile(file))return new Library(Map.of(),Map.of());
+        Map<String,Source> files=new HashMap<>();Map<String,Entry> entries=new HashMap<>();
+        try(BufferedReader in=Files.newBufferedReader(file,StandardCharsets.UTF_8)){
+            String h=in.readLine();
+            if(h==null||!h.startsWith("PaperMap\t1\t"))throw new IOException("无法识别定位表");
+            String line;
+            while((line=in.readLine())!=null){
+                String[] col=line.split("\t",-1);
+                if(col[0].equals("D")){
+                    String raw=col[4];
+                    if(!raw.matches("(?i)^[a-z]:[\\\\/].*\\.pdf$")||raw.indexOf(':',2)>=0||!col[3].matches("(?i)[0-9a-f]{64}"))throw new IOException("索引中的 PDF 路径无效");
+                    files.put(col[1],new Source(col[1],Integer.parseInt(col[2]),col[3],Path.of(raw)));
+                }else if(col[0].equals("N")){
+                    List<Zone> list=new ArrayList<>();
+                    for(String region:col[6].split("~")){
+                        if(region.isBlank())continue;
+                        String[] parts=region.split("\\|",-1);List<double[]> boxes=new ArrayList<>();
+                        if(!parts[4].isEmpty())for(String s:parts[4].split(";"))boxes.add(rect(s));
+                        Source f=files.get(parts[0]);int p=Integer.parseInt(parts[1]);
+                        if(f==null||p<1||p>f.pages)throw new IOException("页码与原文不符");
+                        list.add(new Zone(f.id,p,rect(parts[2]),parts[3],boxes));
+                    }
+                    entries.put(col[1],new Entry(col[2],col[3],col[4],col[5].replace("\\n","\n"),List.copyOf(list),col[7].replace("\\n","\n")));
+                }
+            }
+        }
+        return new Library(files,entries);
+    }
+    void select(File file,String id,String text){
+        last=id;labelText=text;
+        if(!Objects.equals(file,map)){
+            map=file;book=null;current=null;manual=false;visible=List.of();workId++;int stamp=++libraryId;
+            update();heading("正在读取本地索引");message("论文阅读","正在准备文献视图…");
+            worker.execute(()->{
+                clear();
+                try{
+                    Library data=file==null?new Library(Map.of(),Map.of()):load(file.toPath().toAbsolutePath());
+                    SwingUtilities.invokeLater(()->{if(stamp==libraryId){book=data;bind();}});
+                }catch(Exception ex){failure(stamp,ex);}
+            });
+        }else if(book!=null&&!manual)bind();
+    }
+    private void bind(){
+        current=book.entries.get(last);zoom=1;
+        if(current!=null){heading(current.title);focus();}
+        else{
+            workId++;visible=List.of();update();heading("论文阅读");
+            message("当前节点未定位","可用“打开 PDF”阅读本地文档。若已生成阅读定位表，请将图版目录与导图保存在一起。");
+        }
+    }
+    private void focus(){
+        if(current==null)return;
+        if(manual){manual=false;File f=map;map=null;select(f,last,labelText);return;}
+        original=false;zoom=1;visible=current.zones;here="整图";
+        if(!visible.isEmpty()){sid=visible.get(0).sid;page=visible.get(0).page;}
+        render(true);
+    }
+    private void pageAt(int n){
+        if(book==null||!book.files.containsKey(sid)||n<1||n>book.files.get(sid).pages)return;
+        page=n;original=true;
+        List<double[]> marks=new ArrayList<>();String type="";
+        for(Zone z:current.zones)if(z.sid.equals(sid)&&z.page==n){marks.addAll(z.marks);type=z.type;}
+        visible=List.of(new Zone(sid,n,ALL,type,marks));render(true);
+    }
+    private void failure(int stamp,Exception ex){
+        SwingUtilities.invokeLater(()->{if(stamp==libraryId){heading("无法载入资料");message("请检查定位表或 PDF",ex.getMessage()==null?"格式不支持":ex.getMessage());}});
+    }
+    private void choose(){
+        JFileChooser chooser=new JFileChooser(map==null?null:map.getParentFile());
+        chooser.setFileFilter(new FileNameExtensionFilter("PDF 文件","pdf"));
+        if(chooser.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION)return;
+        File picked=chooser.getSelectedFile();workId++;int stamp=++libraryId;
+        worker.execute(()->{
+            try{
+                PDDocument doc=Loader.loadPDF(picked);
+                clear();docs.put("USER",doc);int count=doc.getNumberOfPages();
+                SwingUtilities.invokeLater(()->{
+                    if(stamp!=libraryId)return;
+                    book=new Library(Map.of("USER",new Source("USER",count,"",picked.toPath())),Map.of());
+                    manual=true;zoom=1;sid="USER";heading(picked.getName());
+                    current=new Entry("原始页",picked.getName(),"","",List.of(),"");
+                    pageAt(1);back.setEnabled(map!=null);
+                });
+            }catch(Exception ex){failure(stamp,ex);}
+        });
+    }
+    private static String sha(Path f) throws Exception {
+        MessageDigest md=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=Files.newInputStream(f)){
+            byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)md.update(buf,0,n);
+        }
+        return HexFormat.of().formatHex(md.digest());
+    }
+    private BufferedImage raster(Source f,int page) throws Exception{
+        String k=f.id+"."+page;
+        if(cache.containsKey(k))return cache.get(k);
+        PDDocument doc=docs.get(f.id);
+        if(doc==null){
+            if(!Files.isRegularFile(f.file))throw new IOException("原文暂不可用。检查文献库盘符和 PDF 路径。");
+            if(!sha(f.file).equalsIgnoreCase(f.sha))throw new IOException("PDF 与定位记录的版本不一致，请重新核对。");
+            doc=Loader.loadPDF(f.file.toFile());
+            if(doc.getNumberOfPages()!=f.pages){doc.close();throw new IOException("PDF 页数不符");}
+            docs.put(f.id,doc);
+        }
+        PDFRenderer renderer=new PDFRenderer(doc);
+        float width=doc.getPage(page-1).getCropBox().getWidth();
+        float points=Math.max(width,doc.getPage(page-1).getCropBox().getHeight());
+        BufferedImage pageImage=renderer.renderImage(page-1,Math.min(3.3f,3100f/points));
+        cache.put(k,pageImage);
+        return pageImage;
+    }
+    private void render(boolean top){
+        int token=++workId;update();
+        boolean linked=!original&&current!=null&&current.mode.startsWith("整图")&&visible.stream().anyMatch(s->s.type.startsWith("C"));
+        if(top){sectionAt.clear();sectionSource.clear();tabs.values().forEach(b->b.setEnabled(false));}
+        sections.setVisible(linked);
+        if(visible.isEmpty()){
+            if(current!=null)message(current.desc,current.notes.isEmpty()?"请展开对应的证据或图表节点。":current.notes);
+            return;
+        }
+        List<Zone> frames=visible;Library active=book;
+        if(top)message("正在定位","正在读取 PDF 原页…");
+        worker.execute(()->{
+            if(token!=workId)return;
+            try{
+                List<Sheet> shots=new ArrayList<>();
+                for(Zone z:frames){
+                    if(token!=workId)return;
+                    shots.add(new Sheet(z,raster(active.files.get(z.sid),z.page)));
+                }
+                SwingUtilities.invokeLater(()->{if(token==workId)display(shots,top);});
+            }catch(Exception ex){
+                SwingUtilities.invokeLater(()->{if(token==workId)message("无法显示原文",String.valueOf(ex.getMessage()));});
+            }
+        });
+    }
+    private void display(List<Sheet> shots,boolean top){
+        Point old=scroll.getViewport().getViewPosition();
+        paper.removeAll();int width=available();
+        sectionAt.clear();sectionSource.clear();
+        boolean linked=sections.isVisible();
+        for(Sheet s:shots){
+            Zone z=s.z;
+            String label=(z.sid.equals("S1")?"主文":z.sid.equals("S2")?"补充材料":"PDF")+"   ·   第 "+z.page+" 页";
+            String part=z.type.startsWith("C")?"原图注":z.type.startsWith("R")?"对应正文":"整图";
+            if(linked){
+                String head=switch(z.type){
+                    case "C" -> "作者原图注";
+                    case "C2" -> "作者原图注 · 多个子图共用";
+                    case "R" -> "对应正文";
+                    case "R2" -> "正文续页或上文";
+                    default -> "完整组图";
+                };
+                label=head+"   /   "+label;
+            }
+            if(!z.marks.isEmpty()&&overlay.isSelected()&&z.type.equals("B"))label+="     橙框为所选子图";
+            JLabel cap=label(label,12,true,DIM);cap.setAlignmentX(0f);paper.add(cap);paper.add(Box.createVerticalStrut(6));
+            if(linked)pin(part,cap,z);
+            Surface surface=new Surface(s,width,zoom);surface.setAlignmentX(0);paper.add(surface);
+            paper.add(Box.createVerticalStrut(12));
+            if(linked && part.equals("整图"))explain(width,z);
+        }
+        if(linked){
+            for(var pair:tabs.entrySet()){
+                pair.getValue().setEnabled(sectionAt.containsKey(pair.getKey()));
+                pair.getValue().setForeground(here.equals(pair.getKey())?ACCENT:INK);
+            }
+        }
+        if(!original&&!linked){
+            if(current.mode.equals("整图定位"))details("子图说明",current.desc,false,width);
+            if(current.mode.equals("附表"))details("表格说明",current.desc,false,width);
+            details("核读说明",current.notes,false,width);
+            if(current.mode.equals("整图"))details("作者原图注",current.quote,true,width);
+            if(current.mode.equals("整图定位"))details("英文图注与原文摘录",current.quote,true,width);
+        }
+        paper.add(Box.createVerticalGlue());
+        paper.revalidate();paper.repaint();
+        int displayed=workId;
+        SwingUtilities.invokeLater(()->{
+            if(displayed!=workId)return;
+            if(top)scroll.getViewport().setViewPosition(new Point());
+            else if(linked&&!here.equals("整图"))jump(here);
+            else scroll.getViewport().setViewPosition(old);
+        });
+    }
+    final class Surface extends JComponent {
+        final Sheet s;
+        Surface(Sheet s,int width,double zoom){
+            this.s=s;double[] a=s.z.clip;
+            int w=(int)Math.round(width*zoom);
+            double ratio=(a[3]-a[1])*s.image.getHeight()/((a[2]-a[0])*s.image.getWidth());
+            Dimension d=new Dimension(w,(int)Math.ceil(w*ratio));setPreferredSize(d);setMinimumSize(d);setMaximumSize(d);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText("双击切换定位与原始页");
+            addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2){if(original&&!manual)focus();else{sid=s.z.sid;pageAt(s.z.page);}}}});
+        }
+        protected void paintComponent(Graphics g){
+            Graphics2D gg=(Graphics2D)g.create();
+            gg.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            gg.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+            double[] a=s.z.clip;int iw=s.image.getWidth(),ih=s.image.getHeight();
+            gg.drawImage(s.image,0,0,getWidth(),getHeight(),(int)Math.round(a[0]*iw),(int)Math.round(a[1]*ih),(int)Math.round(a[2]*iw),(int)Math.round(a[3]*ih),null);
+            double sx=getWidth()/(a[2]-a[0]),sy=getHeight()/(a[3]-a[1]);
+            if(overlay.isSelected())for(Zone markZone:(original?current.zones:List.of(s.z))){
+              if(!markZone.sid.equals(s.z.sid)||markZone.page!=s.z.page)continue;
+              for(double[] r:markZone.marks){
+                double x=(r[0]-a[0])*sx,y=(r[1]-a[1])*sy,w=(r[2]-r[0])*sx,h=(r[3]-r[1])*sy;
+                if(markZone.type.equals("B")){
+                    gg.setColor(new Color(0xE56721));gg.setStroke(new BasicStroke(2.7f));
+                    gg.draw(new Rectangle2D.Double(x-1,y-1,w+2,h+2));
+                }else{
+                    gg.setColor(new Color(255,211,25,96));gg.fill(new Rectangle2D.Double(x,y,w,h));
+                }
+            }
+            }
+            gg.dispose();
+        }
+    }
+    private void clear(){cache.clear();for(PDDocument d:docs.values())try{d.close();}catch(IOException ignored){}docs.clear();}
+    void close(){resize.stop();workId++;libraryId++;worker.execute(this::clear);worker.shutdown();}
+}
