@@ -2,6 +2,16 @@
 
 PaperMap 为 Windows 上的 Freeplane 增加本地 PDF 阅读侧栏。选中导图节点即可查看对应段落、整图、子图解读和作者原图注。PDF 标记仅用于显示，不改写原文件。
 
+## 用一篇论文试读
+
+**[下载示例 ZIP](https://github.com/jianhuang525/PaperMap/raw/refs/heads/main/examples/PaperMap-example.zip)** · [分步说明与手动配置](examples/README.md) · [原论文](https://doi.org/10.1038/ncomms7505)
+
+同一个群体里，每个人的肠道菌群都像群体平均值吗？用这篇 *Nature Communications* 论文练习从结论回到原图和原句。示例包含 30 个中文节点，覆盖主文 7 张图的 13 个图面。
+
+1. 安装 [PaperMap](https://github.com/jianhuang525/PaperMap/releases/latest)，完整解压示例，双击 `Start.cmd`。首次运行会从 PubMed Central 下载并校验原文，之后可离线使用。
+2. 按 **Alt+2** 切到双栏，点「摘要」看原句高亮。按 **Alt+Q** 搜索 `Fig. 3b`，回车后点「下一图」，比较饼图中的群体均值与 `Fig. 3c` 中的单人柱形。
+3. 点「结果解读」「原图注」「对应正文」，核对这两幅图各自能回答什么问题。移动文件夹后重新运行 `Start.cmd` 即可更新本机路径。
+
 ## 下载和回退
 
 [下载最新版 Windows x64 安装包](https://github.com/jianhuang525/PaperMap/releases/latest) · [所有版本](https://github.com/jianhuang525/PaperMap/releases) · [1.1.0 安装程序](https://github.com/jianhuang525/PaperMap/releases/download/v1.1.0/PaperMap-1.1.0-win64-Setup.exe)
@@ -28,7 +38,7 @@ Get-Content .\PaperMap-1.1.0-win64-Setup.exe.sha256
 准备 Windows x64、PowerShell 7、带 Java 21 运行时和编译器的 Freeplane 1.13.5、Apache PDFBox App 3.0.6、.NET Framework 4.x 的 C# 编译器、Python 及 Pillow、NSIS 3。将 makensis.exe 加入 PATH。请在全新工作副本中运行构建，保留已用的上游发行版和相应许可证。
 
 ```powershell
-./src/build.ps1 -Freeplane "C:\Deps\Freeplane" -PdfBox "C:\Deps\pdfbox-app-3.0.6.jar" -Python "python"
+./src/build.ps1 -Freeplane "./Deps/Freeplane" -PdfBox "./Deps/pdfbox-app-3.0.6.jar" -Python "python"
 ```
 
 打包结果位于 release。定位生成器还需要 pdfplumber。组件只从本地读取导图和 PDF，不依赖外部服务。发布前请单独核对所包含的第三方许可和对应源码。
