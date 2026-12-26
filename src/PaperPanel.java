@@ -34,7 +34,7 @@ final class PaperPanel extends JPanel {
     };
     private final JLabel type=label("论文阅读",12,true,ACCENT);
     private final JTextArea title=new JTextArea("打开导图，点选节点");
-    private final JLabel counter=label("—",12,false,DIM),percent=label("适宽",12,true,ACCENT);
+    private final JButton counter=button("—","输入页码跳转"),percent=button("100%","恢复适宽");
     private final JPanel paper=box(SOFT);
     private final JPanel sections=new JPanel(new GridLayout(1,4,4,0));
     private final Map<String,Component> sectionAt=new LinkedHashMap<>();
@@ -45,7 +45,15 @@ final class PaperPanel extends JPanel {
     private final JButton back=button("定位","回到导图选中的段落或组图"),prev=button("‹","上一页"),next=button("›","下一页");
     private final JButton minus=button("−","缩小"),plus=button("+","放大"),full=button("原页","查看完整 PDF 页面");
     private final JButton fit=button("适宽","按栏宽显示"), open=button("打开 PDF","打开本机 PDF 文件");
-    private final JToggleButton overlay=new JToggleButton("标记",true);
+    private final Workspace.Key overlay=new Workspace.Key("高亮","显示或隐藏高亮和框选");
+    private final JPanel readerControls=box(WHITE);
+    private final JPanel pages=row(WHITE), zoomer=row(WHITE);
+    private final JButton beforeFigure=button("上一图","转到上一张子图"),afterFigure=button("下一图","转到下一张子图");
+    private final JPanel pair=row(WHITE);
+    private boolean tracking;
+    private final Map<String,String> resume=new LinkedHashMap<>();
+    private int pendingAnchor=-1;
+    private String lastLayout="";
     private final javax.swing.Timer resize;
     private volatile int workId=0;
     private int libraryId=0;
@@ -70,13 +78,15 @@ final class PaperPanel extends JPanel {
         JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,4,3));p.setBackground(c);return p;
     }
     private static JButton button(String text,String tip){
-        JButton b=new JButton(text);b.setFont(NORMAL.deriveFont(13f*FONT_SCALE));b.setToolTipText(tip);
-        b.setMargin(new Insets(4,9,4,9));b.setFocusable(false);b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));return b;
+        return new Workspace.Key(text,tip);
     }
+    private static void on(JButton b,boolean active){if(b instanceof Workspace.Key key)key.on(active);}
     private static JPanel note(String label,String txt,boolean serif){
         JPanel unit=new JPanel(new BorderLayout(0,7));unit.setBackground(WHITE);
-        unit.setBorder(new EmptyBorder(14,17,16,17));unit.setAlignmentX(0f);
-        unit.add(label(label,13,true,ACCENT),BorderLayout.NORTH);
+        unit.setAlignmentX(0f);
+        JLabel badge=label(label,13,true,ACCENT);
+        unit.add(badge,BorderLayout.NORTH);
+        unit.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,3,0,0,new Color(0x9ED1C6)),new EmptyBorder(12,15,12,15)));
         JTextArea area=new JTextArea(txt);area.setWrapStyleWord(true);area.setLineWrap(true);
         area.setEditable(false);area.setBorder(null);area.setBackground(WHITE);area.setForeground(INK);
         area.setFont(serif?new Font(Font.SERIF,Font.PLAIN,Math.round(17*FONT_SCALE)):NORMAL.deriveFont(15f*FONT_SCALE));
@@ -88,27 +98,36 @@ final class PaperPanel extends JPanel {
         if(text==null||text.isBlank())return;
         JPanel p=note(label,text,serif);
         JTextArea a=(JTextArea)((BorderLayout)p.getLayout()).getLayoutComponent(BorderLayout.CENTER);
-        a.setSize(Math.max(120,width-38),Short.MAX_VALUE);
-        int h=a.getPreferredSize().height+Math.round(70*FONT_SCALE);
+        a.setSize(Math.max(120,width-40),Short.MAX_VALUE);
+        int h=a.getPreferredSize().height+Math.round(55*FONT_SCALE);
         p.setPreferredSize(new Dimension(width,h));p.setMaximumSize(new Dimension(width,h));p.setMinimumSize(new Dimension(width,h));
         paper.add(p);paper.add(Box.createVerticalStrut(10));
     }
     PaperPanel(){
-        super(new BorderLayout());setMinimumSize(new Dimension(360,240));setBackground(WHITE);
+        super(new BorderLayout());setMinimumSize(new Dimension(Math.min(445,Workspace.u(346)),240));setBackground(WHITE);
         setPreferredSize(new Dimension(545,650));
         JPanel header=box(WHITE);header.setBorder(new EmptyBorder(11,13,5,13));
         JPanel line=new JPanel(new BorderLayout());line.setBackground(WHITE);line.add(type,BorderLayout.WEST);line.add(open,BorderLayout.EAST);
-        line.setAlignmentX(0);header.add(line);
+        line.setAlignmentX(0);
+        pair.add(beforeFigure);pair.add(afterFigure);pair.add(open);
+        line.add(pair,BorderLayout.EAST);header.add(line);
+        beforeFigure.setVisible(false);afterFigure.setVisible(false);
+        header.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,0,1,0,Workspace.HAIR),new EmptyBorder(7,12,7,12)));
         title.setFont(NORMAL.deriveFont(Font.BOLD,16f*FONT_SCALE));title.setForeground(INK);title.setEditable(false);title.setBackground(WHITE);
         title.setLineWrap(true);title.setWrapStyleWord(true);title.setBorder(new EmptyBorder(4,2,0,0));
         title.setAlignmentX(0);header.add(title);header.add(Box.createVerticalStrut(7));
-        JPanel pages=row(WHITE);pages.setAlignmentX(0);
+        overlay.setSelected(true);
+        overlay.addActionListener(e->{overlay.setSelected(!overlay.isSelected());render(false);});
+        counter.addActionListener(e->pageDialog());percent.addActionListener(e->zoomTo(1,null));
+        pages.setAlignmentX(0);zoomer.setAlignmentX(0);
         for(Component b:new Component[]{back,full,prev,counter,next})pages.add(b);
-        header.add(pages);
-        JPanel zoomer=row(WHITE);zoomer.setAlignmentX(0);
-        overlay.setFont(NORMAL.deriveFont(13f*FONT_SCALE));overlay.setFocusable(false);overlay.setToolTipText("显示或隐藏高亮和子图框");
         for(Component b:new Component[]{minus,percent,plus,fit,overlay})zoomer.add(b);
-        header.add(zoomer);
+        readerControls.setLayout(new GridLayout(2,1,3,0));readerControls.setAlignmentX(0);
+        readerControls.add(pages);readerControls.add(zoomer);
+        pages.setLayout(new FlowLayout(FlowLayout.LEFT,3,1));zoomer.setLayout(new FlowLayout(FlowLayout.LEFT,3,1));
+        header.add(readerControls);
+        title.setBorder(new EmptyBorder(4,5,4,5));
+        addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){layoutReader();}});
         sections.setBackground(WHITE);sections.setAlignmentX(0f);
         sections.setBorder(new EmptyBorder(4,3,6,3));
         for(String text:List.of("整图","结果解读","原图注","对应正文")){
@@ -122,12 +141,71 @@ final class PaperPanel extends JPanel {
         scroll.getVerticalScrollBar().setUnitIncrement(32);scroll.getHorizontalScrollBar().setUnitIncrement(30);
         add(scroll,BorderLayout.CENTER);
         back.addActionListener(e->focus());full.addActionListener(e->pageAt(page));prev.addActionListener(e->pageAt(page-1));next.addActionListener(e->pageAt(page+1));
-        plus.addActionListener(e->zoom(1.22));minus.addActionListener(e->zoom(1/1.22));fit.addActionListener(e->{zoom=1;render(false);});
-        open.addActionListener(e->choose());overlay.addActionListener(e->render(false));
+        plus.addActionListener(e->zoom(1.22));minus.addActionListener(e->zoom(1/1.22));fit.addActionListener(e->zoomTo(1,null));
+        open.addActionListener(e->choose());
+        scroll.addMouseWheelListener(e->{
+            if(e.isControlDown()){
+                e.consume();zoomTo(zoom*Math.pow(1.12,-e.getPreciseWheelRotation()),SwingUtilities.convertPoint(scroll,e.getPoint(),scroll.getViewport()));
+            }
+        });
+        scroll.getVerticalScrollBar().addAdjustmentListener(e->syncSection());
         resize=new javax.swing.Timer(150,e->{if(!visible.isEmpty())render(false);});resize.setRepeats(false);
         scroll.getViewport().addComponentListener(new ComponentAdapter(){int w;
           public void componentResized(ComponentEvent e){int n=e.getComponent().getWidth();if(Math.abs(n-w)>4){w=n;resize.restart();}}});
         message("PDF 阅读","选中导图中的文字或图号查看对应证据。也可手动打开本机 PDF。");
+    }
+    void wireFigures(Runnable before,Runnable after){
+        beforeFigure.addActionListener(e->before.run());afterFigure.addActionListener(e->after.run());
+    }
+    void figureState(boolean show,boolean prev,boolean next){
+        beforeFigure.setVisible(show);afterFigure.setVisible(show);beforeFigure.setEnabled(prev);afterFigure.setEnabled(next);
+    }
+    private void layoutReader(){
+        int w=getWidth();
+        int col=w>Workspace.u(593)?2:1;
+        boolean slim=w<Workspace.u(337);
+        String style=col+":"+slim;
+        if(!style.equals(lastLayout)){
+            lastLayout=style;
+            readerControls.setLayout(new GridLayout(col==2?1:2,col,4,1));
+            fit.setVisible(!slim);
+            if(!title.getText().isEmpty())heading(title.getText());
+            sections.setLayout(new GridLayout(slim?2:1,slim?2:4,4,4));
+            beforeFigure.setText(slim?"‹ 图":"上一图");afterFigure.setText(slim?"图 ›":"下一图");
+            for(JButton btn:List.of(back,full,prev,next,counter,minus,percent,plus,overlay,open,beforeFigure,afterFigure))
+                btn.setFont(Workspace.font(slim?11:13,false));
+            readerControls.revalidate();sections.revalidate();
+        }
+    }
+    private void pageDialog(){
+        if(book==null||book.files.get(sid)==null)return;
+        int max=book.files.get(sid).pages;
+        String input=JOptionPane.showInputDialog(this,"输入页码（1–"+max+"）",Integer.toString(page));
+        if(input==null)return;
+        try{
+            int n=Integer.parseInt(input.trim());
+            if(n>0&&n<=max){pageAt(n);return;}
+        }catch(NumberFormatException ignored){}
+        JOptionPane.showMessageDialog(this,"页码应在 1 到 "+max+" 之间。","页码无效",JOptionPane.INFORMATION_MESSAGE);
+    }
+    private void highlightTab(String name){
+        here=name;
+        for(var pair:tabs.entrySet())on(pair.getValue(),pair.getKey().equals(name));
+    }
+    private void syncSection(){
+        if(tracking||original||!sections.isShowing()||sectionAt.isEmpty())return;
+        int y=scroll.getViewport().getViewPosition().y;
+        int h=scroll.getViewport().getHeight();
+        int end=Math.max(0,paper.getHeight()-h);
+        String target="整图";
+        for(var pair:sectionAt.entrySet()){
+            if(pair.getValue().getY()<=y+Math.min(90,h/5)||end>0&&y>=end-1)target=pair.getKey();
+        }
+        if(!target.equals(here))highlightTab(target);
+        Zone z=sectionSource.get(target);
+        if(z!=null&&(page!=z.page||!sid.equals(z.sid))){
+            sid=z.sid;page=z.page;update();
+        }
     }
     private void pin(String name,Component c,Zone source){
         sectionAt.putIfAbsent(name,c);sectionSource.putIfAbsent(name,source);
@@ -135,13 +213,13 @@ final class PaperPanel extends JPanel {
     private void jump(String name){
         Component first=sectionAt.get(name);Zone z=sectionSource.get(name);
         if(first==null||z==null||original||current==null||!first.isShowing())return;
-        here=name;
-        sid=z.sid;page=z.page;
+        tracking=true;highlightTab(name);
+        sid=z.sid;page=z.page;update();
         counter.setText(page+" / "+book.files.get(sid).pages);
         prev.setEnabled(page>1);next.setEnabled(page<book.files.get(sid).pages);
         int bottom=Math.max(0,paper.getHeight()-scroll.getViewport().getHeight());
         scroll.getViewport().setViewPosition(new Point(0,Math.min(bottom,Math.max(0,first.getY()-10))));
-        for(var pair:tabs.entrySet())pair.getValue().setForeground(name.equals(pair.getKey())?ACCENT:INK);
+        tracking=false;
     }
     private void explain(int width,Zone z){
         if(current.notes.isBlank() && current.desc.isBlank())return;
@@ -159,8 +237,26 @@ final class PaperPanel extends JPanel {
         }
         if(paper.getComponentCount()>i)pin("结果解读",paper.getComponent(i),z);
     }
-    private void zoom(double f){zoom=Math.max(.55,Math.min(3.5,zoom*f));render(false);}
-    private int available(){return Math.max(230,scroll.getViewport().getWidth()-38);}
+    private void zoom(double f){zoomTo(zoom*f,null);}
+    private void zoomTo(double v,Point pt){
+        if(visible.isEmpty())return;
+        double before=zoom;zoom=Math.max(.55,Math.min(3.5,v));
+        if(Math.abs(zoom-before)<.001)return;
+        var port=scroll.getViewport();
+        Point old=port.getViewPosition();
+        int y=pt!=null?pt.y:port.getHeight()/2;
+        int x=pt!=null?pt.x:port.getWidth()/2;
+        int node=-1;double rel=0;
+        for(int i=0;i<paper.getComponentCount();i++){
+            Component c=paper.getComponent(i);
+            if(c.getY()<=old.y+y && c.getHeight()>0){node=i;rel=(old.y+y-c.getY())/(double)c.getHeight();}
+        }
+        pendingAnchor=node;anchorOffset=rel;anchorY=y;anchorX=zoom==1?0:(int)Math.round((old.x+x)*zoom/before-x);
+        render(false);
+    }
+    private double anchorOffset;
+    private int anchorX,anchorY;
+    private int available(){return Math.max(230,scroll.getViewport().getWidth()-36);}
     private void message(String status,String text){
         paper.removeAll();details(status,text,false,available());paper.revalidate();paper.repaint();
         if(visible.isEmpty())sections.setVisible(false);
@@ -170,15 +266,21 @@ final class PaperPanel extends JPanel {
         boolean ok=f!=null&&!visible.isEmpty();
         prev.setEnabled(ok&&page>1);next.setEnabled(ok&&page<f.pages);
         full.setEnabled(ok&&!original);back.setEnabled(manual?map!=null:current!=null&&!current.zones.isEmpty());
-        for(AbstractButton b:List.of(minus,plus,fit,overlay))b.setEnabled(ok);
+        for(AbstractButton b:List.of(minus,plus,fit,overlay,counter,percent))b.setEnabled(ok);
+        minus.setEnabled(ok&&zoom>.55);plus.setEnabled(ok&&zoom<3.5);
+        on(back,ok&&!original&&!manual);on(full,ok&&original);
+        layoutReader();
         counter.setText(ok?page+" / "+f.pages:"—");
         percent.setText(Math.round(zoom*100)+"%");
         type.setText(!ok?"论文阅读":(manual?"本机 PDF":sid.equals("S1")?"主文":"补充材料")+"   /   "+(original?"原始页":current.mode));
     }
     private void heading(String s){
         String t=s.replace('\n',' ').strip();title.setText(t);title.setToolTipText(t);
-        title.setMinimumSize(new Dimension(100,35));title.setMaximumSize(new Dimension(9000,Math.round(60*FONT_SCALE)));
-        title.setPreferredSize(new Dimension(280,Math.round((t.length()>23?57:34)*FONT_SCALE)));title.setCaretPosition(0);
+        title.setMinimumSize(new Dimension(100,30));
+        int w=Math.max(getWidth()-45,250);
+        int lines=Math.min(3,Math.max(1,(int)Math.ceil(title.getFontMetrics(title.getFont()).stringWidth(t)/(double)(w*.92))));
+        int h=lines*title.getFontMetrics(title.getFont()).getHeight()+12;
+        title.setMaximumSize(new Dimension(9000,h));title.setPreferredSize(new Dimension(278,h));title.setCaretPosition(0);
     }
     private static double[] rect(String a){
         double[] v=Arrays.stream(a.split(",")).mapToDouble(Double::parseDouble).toArray();
@@ -217,6 +319,8 @@ final class PaperPanel extends JPanel {
         return new Library(files,entries);
     }
     void select(File file,String id,String text){
+        if(last!=null && !last.isEmpty() && !manual && !original && sections.isVisible())resume.put(last,here);
+        if(!Objects.equals(file,map))resume.clear();
         last=id;labelText=text;
         if(!Objects.equals(file,map)){
             map=file;book=null;current=null;manual=false;visible=List.of();workId++;int stamp=++libraryId;
@@ -232,7 +336,7 @@ final class PaperPanel extends JPanel {
     }
     private void bind(){
         current=book.entries.get(last);zoom=1;
-        if(current!=null){heading(current.title);focus();}
+        if(current!=null){heading(current.title);focus();here=resume.getOrDefault(last,"整图");}
         else{
             workId++;visible=List.of();update();heading("论文阅读");
             message("当前节点未定位","可用“打开 PDF”阅读本地文档。若已生成阅读定位表，请将图版目录与导图保存在一起。");
@@ -302,7 +406,7 @@ final class PaperPanel extends JPanel {
     private void render(boolean top){
         int token=++workId;update();
         boolean linked=!original&&current!=null&&current.mode.startsWith("整图")&&visible.stream().anyMatch(s->s.type.startsWith("C"));
-        if(top){sectionAt.clear();sectionSource.clear();tabs.values().forEach(b->b.setEnabled(false));}
+        if(top){pendingAnchor=-1;sectionAt.clear();sectionSource.clear();tabs.values().forEach(b->b.setEnabled(false));}
         sections.setVisible(linked);
         if(visible.isEmpty()){
             if(current!=null)message(current.desc,current.notes.isEmpty()?"请展开对应的证据或图表节点。":current.notes);
@@ -326,7 +430,7 @@ final class PaperPanel extends JPanel {
     }
     private void display(List<Sheet> shots,boolean top){
         Point old=scroll.getViewport().getViewPosition();
-        paper.removeAll();int width=available();
+        tracking=true;paper.removeAll();int width=available();
         sectionAt.clear();sectionSource.clear();
         boolean linked=sections.isVisible();
         for(Sheet s:shots){
@@ -353,7 +457,7 @@ final class PaperPanel extends JPanel {
         if(linked){
             for(var pair:tabs.entrySet()){
                 pair.getValue().setEnabled(sectionAt.containsKey(pair.getKey()));
-                pair.getValue().setForeground(here.equals(pair.getKey())?ACCENT:INK);
+                on(pair.getValue(),here.equals(pair.getKey()));
             }
         }
         if(!original&&!linked){
@@ -367,10 +471,20 @@ final class PaperPanel extends JPanel {
         paper.revalidate();paper.repaint();
         int displayed=workId;
         SwingUtilities.invokeLater(()->{
-            if(displayed!=workId)return;
-            if(top)scroll.getViewport().setViewPosition(new Point());
+            if(displayed!=workId){tracking=false;return;}
+            if(top&&linked&&!here.equals("整图")&&sectionAt.containsKey(here)){
+                jump(here);tracking=false;return;
+            }
+            if(pendingAnchor>=0&&pendingAnchor<paper.getComponentCount()&&!top){
+                Component unit=paper.getComponent(pendingAnchor);
+                int y=(int)(unit.getY()+anchorOffset*unit.getHeight()-anchorY);
+                var port=scroll.getViewport();
+                port.setViewPosition(new Point(Math.max(0,Math.min(anchorX,paper.getWidth()-port.getWidth())),Math.max(0,Math.min(y,paper.getHeight()-port.getHeight()))));
+                pendingAnchor=-1;
+            }else if(top)scroll.getViewport().setViewPosition(new Point());
             else if(linked&&!here.equals("整图"))jump(here);
             else scroll.getViewport().setViewPosition(old);
+            tracking=false;
         });
     }
     final class Surface extends JComponent {

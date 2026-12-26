@@ -8,7 +8,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("PaperMap 论文脑图阅读器")]
 [assembly: AssemblyDescription("Freeplane and local PDF reading")]
 [assembly: AssemblyProduct("PaperMap")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 internal static class PaperMap {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread] static void Main(string[] args) {
@@ -23,7 +23,7 @@ internal static class PaperMap {
             if (!File.Exists(config)){
                 var area = Screen.PrimaryScreen.WorkingArea;
                 string init = "appwindow_width="+Math.Max(860,area.Width-120)+"\nappwindow_height="+Math.Max(600,area.Height-132)+
-                   "\nappwindow_x=50\nappwindow_y=40\nappwindow_state=6\nhugeFontsFixed2=true\nlastMode=MindMap\nuse_split_pane=false\noutlineVisible=false\nleftToolbarVisible=false\nstyleScrollPaneVisible=false\n";
+                   "\nappwindow_x=50\nappwindow_y=40\nappwindow_state=6\nhugeFontsFixed2=true\nlastMode=MindMap\nuse_split_pane=false\nfold_on_click_inside=false\nmouse_over_selection=disabled\nmouse_over_folding=disabled\noutlineVisible=false\nleftToolbarVisible=false\nstyleScrollPaneVisible=false\n";
                 File.WriteAllText(config, init, Encoding.ASCII);
             }
             var command = new StringBuilder("--add-exports=java.desktop/sun.awt.shell=ALL-UNNAMED --add-exports=java.desktop/com.sun.java.swing.plaf.windows=ALL-UNNAMED --add-exports=java.desktop/sun.awt=ALL-UNNAMED --add-exports=java.desktop/sun.swing=ALL-UNNAMED --add-opens=java.desktop/javax.swing.text.html=ALL-UNNAMED -Djava.security.manager=allow -Djbr.java.io.use.nio=false ");

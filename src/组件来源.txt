@@ -1,4 +1,4 @@
-PaperMap 1.0.0 local Windows integration
+PaperMap 1.1.0 local Windows integration
 The PaperMap extension, launcher, integration scripts and installer sources in src are available under GPL-2.0-or-later.
 Freeplane 1.13.5, Freeplane Project. Core and upstream plugins unchanged.
 Upstream revision 6135d1a8e181b15a4db466dca0e2995c6058038c

@@ -23,3 +23,19 @@ PaperMap 为 Windows 上的 Freeplane 增加本地 PDF 阅读侧栏。选中导�
 ## 许可证
 
 新增代码按 GPL-2.0-or-later 提供。上游组件保留各自许可。本项目是独立集成版本。
+
+## 切换版本与验证
+
+主分支 main 对应当前版本。release/v1.0.0 和 release/v1.1.0 保留各次发布时的源码。要继续修改旧版，可从对应版本创建新分支，例如在 GitHub 已克隆的仓库里运行以下命令。
+
+```powershell
+git switch -c feature/reading-layout origin/release/v1.1.0
+```
+
+构建后可用合成的双页 PDF 测试切换、翻页和缩放，不需要研究资料。
+
+```powershell
+./tests/check.ps1 -App ./build/app
+```
+
+[查看版本差异说明](CHANGELOG.md)
