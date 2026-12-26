@@ -2,6 +2,18 @@
 
 PaperMap 为 Windows 上的 Freeplane 增加本地 PDF 阅读侧栏。选中导图节点即可查看对应段落、整图、子图解读和作者原图注。PDF 标记仅用于显示，不改写原文件。
 
+## 界面预览
+
+在左侧选择 **Fig. 3c**，右侧会显示原论文中的整张组图。橙框标出子图 c，可以直接和上方的群体平均值对照。
+
+[![双栏视图中选中 Fig. 3c，右侧同时显示散点图、群体饼图和橙框内的个体堆叠柱图](docs/screenshots/figure.png)](docs/screenshots/figure.png)
+
+| 导图总览 · Alt+1 | 摘要高亮 · Alt+2 | 结果解读 · Alt+3 |
+| :---: | :---: | :---: |
+| [![展开四项结果，逐一查看对应图号](docs/screenshots/paper-map.png)](docs/screenshots/paper-map.png) | [![选中摘要，右栏高亮目标原句并显示中文说明](docs/screenshots/abstract.png)](docs/screenshots/abstract.png) | [![阅读模式下查看图中发现、证据边界和读图说明](docs/screenshots/interpretation.png)](docs/screenshots/interpretation.png) |
+
+点击图片可放大。截图中的摘要与 Fig. 3 来自 [Obregon-Tito 等，Nature Communications (2015)](https://doi.org/10.1038/ncomms7505)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。橙框、黄色高亮和中文导读由 PaperMap 展示。
+
 ## 用一篇论文试读
 
 **[下载示例 ZIP](https://github.com/jianhuang525/PaperMap/raw/refs/heads/main/examples/PaperMap-example.zip)** · [分步说明与手动配置](examples/README.md) · [原论文](https://doi.org/10.1038/ncomms7505)

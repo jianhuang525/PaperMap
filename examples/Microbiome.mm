@@ -1,4 +1,3 @@
-<?xml version='1.0' encoding='utf-8'?>
 <map version="freeplane 1.11.5">
   <node ID="ID_ROOT" TEXT="生计方式与肠道菌群" STYLE="bubble" COLOR="#FFFFFF" BACKGROUND_COLOR="#114C50" MAX_WIDTH="255 pt">
     <font NAME="SansSerif" SIZE="17" BOLD="true" />
