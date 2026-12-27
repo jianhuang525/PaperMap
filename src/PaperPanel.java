@@ -14,6 +14,12 @@ import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
 import javax.swing.*;
+import javax.swing.text.*;
+import org.freeplane.features.map.NodeModel;
+import org.freeplane.features.mode.Controller;
+import org.freeplane.features.nodestyle.NodeStyleController;
+import org.freeplane.features.nodestyle.NodeStyleModel;
+import org.freeplane.features.styles.LogicalStyleController.StyleOption;
 import javax.swing.border.EmptyBorder;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
@@ -38,7 +44,9 @@ final class PaperPanel extends JPanel {
         }
     }
     record Sheet(Zone z,BufferedImage image){}
-    record Library(Map<String,Source> files,Map<String,Entry> entries){}
+    record Library(Map<String,Source> files,Map<String,Entry> entries,Map<String,String[]> abstractKeys){
+        Library(Map<String,Source> files,Map<String,Entry> entries){this(files,entries,Map.of());}
+    }
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"PaperMap-PDF");t.setDaemon(true);return t;});
     private final Map<String,PDDocument> docs=new HashMap<>();
     private final LinkedHashMap<String,BufferedImage> cache=new LinkedHashMap<>(6,.75f,true){
@@ -93,23 +101,154 @@ final class PaperPanel extends JPanel {
         return new Workspace.Key(text,tip);
     }
     private static void on(JButton b,boolean active){if(b instanceof Workspace.Key key)key.on(active);}
-    private static JPanel note(String label,String txt,boolean serif){
+    static String readingText(String title,String notes){
+        if(!(notes.startsWith("中文摘要\n")||title.strip().equals("结果"))||!notes.contains("粗框表示摘要直接陈述"))return notes;
+        // Earlier exports inserted a stock legend as a standalone paragraph.
+        List<String> keep=new ArrayList<>();
+        for(String line:notes.split("\n",-1)){
+            if((line.startsWith("主题色粗框表示摘要直接陈述，")||line.startsWith("深色粗框表示摘要直接陈述，"))
+                &&line.endsWith("等级只针对该条表述，详见节点备注。"))continue;
+            keep.add(line);
+        }
+        return String.join("\n",keep);
+    }
+    record Run(int start,int end,String branch){}
+    // A rows describe reviewed text ranges, never exported colors. An optional
+    // legend after the verified prefix belongs to the reader, not the abstract.
+    static List<Run> abstractRuns(String text,String[] row){
+        if(row==null||row.length!=4||!row[0].equals("A"))return List.of();
+        List<Run> runs=new ArrayList<>();
+        int start=0;
+        try{
+            for(String part:row[3].split(",",-1)){
+                String[] pair=part.split(":",-1);
+                if(pair.length!=2||!Set.of("前言","方法","结果","讨论","意义").contains(pair[0]))return List.of();
+                int count=Integer.parseInt(pair[1]);
+                if(count<1)return List.of();
+                int end=text.offsetByCodePoints(start,count);
+                runs.add(new Run(start,end,pair[0]));
+                start=end;
+            }
+            if(start<text.length()&&text.charAt(start)!='\n')return List.of();
+            var bytes=text.substring(0,start).getBytes(StandardCharsets.UTF_8);
+            var digest=MessageDigest.getInstance("SHA-256").digest(bytes);
+            return HexFormat.of().formatHex(digest).equalsIgnoreCase(row[2])?List.copyOf(runs):List.of();
+        }catch(NumberFormatException|IndexOutOfBoundsException ex){return List.of();}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+    static final class AbstractText extends JTextPane {
+        final List<Run> runs;
+        private Map<String,Color> palette=Map.of();
+        AbstractText(String text,List<Run> runs){
+            this.runs=runs;
+            setBorder(new EmptyBorder(0,10,0,0));setEditable(false);
+            setBackground(WHITE);setForeground(INK);setFont(NORMAL.deriveFont(15f*FONT_SCALE));
+            setText(text);setCaretPosition(0);
+            var spacing=new SimpleAttributeSet();
+            StyleConstants.setLineSpacing(spacing,0.12f);
+            StyleConstants.setSpaceBelow(spacing,2f*FONT_SCALE);
+            getStyledDocument().setParagraphAttributes(0,text.length(),spacing,false);
+        }
+        private Color color(Run run){
+            Color fill=palette.get(run.branch);
+            if(fill==null&&run.branch.equals("讨论"))fill=palette.get("意义");
+            if(fill==null&&run.branch.equals("意义"))fill=palette.get("讨论");
+            return fill;
+        }
+        private static double linear(int v){
+            double s=v/255d;
+            return s<=.04045?s/12.92:Math.pow((s+.055)/1.055,2.4);
+        }
+        private static Color readable(Color fill){
+            if(fill==null)return INK;
+            Color c=new Color(fill.getRGB());
+            // Preserve dark branch colors verbatim. Light fills retain the
+            // original stripe, with a darker ink for contrast against white.
+            while(.2126*linear(c.getRed())+.7152*linear(c.getGreen())+.0722*linear(c.getBlue())>1.05/4.5-.05)
+                c=c.darker();
+            return c;
+        }
+        void recolor(Map<String,Color> colors){
+            if(palette.equals(colors))return;
+            palette=Map.copyOf(colors);
+            for(Run run:runs){
+                var style=new SimpleAttributeSet();
+                StyleConstants.setForeground(style,readable(color(run)));
+                getStyledDocument().setCharacterAttributes(run.start,run.end-run.start,style,false);
+            }
+            repaint();
+        }
+        @Override protected void paintComponent(Graphics g){
+            super.paintComponent(g);
+            if(palette.isEmpty())return;
+            try{
+                for(Run r:runs){
+                    Color fill=color(r);
+                    if(fill==null)continue;
+                    var first=modelToView2D(r.start);
+                    var last=modelToView2D(r.end-1);
+                    if(first==null||last==null)continue;
+                    // Inline clauses share a line. Show one stripe per line.
+                    int y=(int)first.getY();
+                    if(first.getX()>getInsets().left+1)y=(int)first.getMaxY();
+                    int h=(int)last.getMaxY()-y;
+                    if(h>0){g.setColor(fill);g.fillRoundRect(0,y,3,h,3,3);}
+                }
+            }catch(BadLocationException ex){throw new AssertionError(ex);}
+        }
+    }
+    static Map<String,Color> branchColors(NodeModel root,java.util.function.Function<NodeModel,Color> getFill){
+        Map<String,Color> colors=new HashMap<>();
+        if(root.getChildCount()==1&&"摘要".equals(root.getChildren().get(0).getText().strip()))
+            root=root.getChildren().get(0);
+        for(NodeModel node:root.getChildren()){
+            String name=node.getText().strip();
+            String branch=switch(name){
+                case "引言","前言" -> "前言";
+                case "研究方法","材料与方法","方法" -> "方法";
+                case "研究结果","结果" -> "结果";
+                case "讨论" -> "讨论";
+                case "意义","研究意义","结论","讨论与意义" -> "意义";
+                default -> "";
+            };
+            if(branch.isEmpty())continue;
+            Color fill=getFill.apply(node);
+            if(fill!=null&&fill.getAlpha()!=0)colors.put(branch,fill);
+        }
+        return colors;
+    }
+    private AbstractText translation;
+    void syncAbstractColors(NodeModel selected){
+        if(translation==null||!SwingUtilities.isDescendingFrom(translation,paper)||current==null||!current.hasTranslation())return;
+        var root=selected.getMap().getRootNode();
+        if(root==null)return;
+        var mode=Controller.getCurrentController()==null?null:Controller.getCurrentModeController();
+        var styles=mode==null?null:NodeStyleController.getController(mode);
+        translation.recolor(branchColors(root,n->styles==null?NodeStyleModel.getBackgroundColor(n):
+            styles.getBackgroundColor(n,StyleOption.FOR_UNSELECTED_NODE)));
+    }
+    private static JPanel note(String label,JTextComponent area){
         JPanel unit=new JPanel(new BorderLayout(0,7));unit.setBackground(WHITE);
         unit.setAlignmentX(0f);
         JLabel badge=label(label,13,true,ACCENT);
         unit.add(badge,BorderLayout.NORTH);
         unit.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,3,0,0,new Color(0x9ED1C6)),new EmptyBorder(12,15,12,15)));
+        unit.add(area,BorderLayout.CENTER);
+        return unit;
+    }
+    private static JTextArea plainText(String txt,boolean serif){
         JTextArea area=new JTextArea(txt);area.setWrapStyleWord(true);area.setLineWrap(true);
         area.setEditable(false);area.setBorder(null);area.setBackground(WHITE);area.setForeground(INK);
         area.setFont(serif?new Font(Font.SERIF,Font.PLAIN,Math.round(17*FONT_SCALE)):NORMAL.deriveFont(15f*FONT_SCALE));
         area.setCaretPosition(0);
-        unit.add(area,BorderLayout.CENTER);
-        return unit;
+        return area;
     }
     private void details(String label,String text,boolean serif,int width){
         if(text==null||text.isBlank())return;
-        JPanel p=note(label,text,serif);
-        JTextArea a=(JTextArea)((BorderLayout)p.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        addNote(label,plainText(text,serif),width);
+    }
+    private void addNote(String label,JTextComponent a,int width){
+        JPanel p=note(label,a);
         a.setSize(Math.max(120,width-40),Short.MAX_VALUE);
         int h=a.getPreferredSize().height+Math.round(55*FONT_SCALE);
         p.setPreferredSize(new Dimension(width,h));p.setMaximumSize(new Dimension(width,h));p.setMinimumSize(new Dimension(width,h));
@@ -293,7 +432,7 @@ final class PaperPanel extends JPanel {
         tracking=true;
         sectionAt.clear();sectionSource.clear();
         tabs.values().forEach(b->b.setEnabled(false));
-        paper.removeAll();details(status,text,false,available());paper.revalidate();paper.repaint();
+        translation=null;paper.removeAll();details(status,text,false,available());paper.revalidate();paper.repaint();
         tracking=false;
         if(visible.isEmpty())sections.setVisible(false);
     }
@@ -355,6 +494,7 @@ final class PaperPanel extends JPanel {
         Path file=source.getParent().resolve("图版").resolve(stem+".阅读定位.tsv");
         if(!Files.isRegularFile(file))return new Library(Map.of(),Map.of());
         Map<String,Source> files=new HashMap<>();Map<String,Entry> entries=new HashMap<>();
+        Map<String,String[]> abstractKeys=new HashMap<>();
         try(BufferedReader in=Files.newBufferedReader(file,StandardCharsets.UTF_8)){
             String h=in.readLine();
             if(h==null||!h.startsWith("PaperMap\t1\t"))throw new IOException("无法识别定位表");
@@ -366,6 +506,8 @@ final class PaperPanel extends JPanel {
                         throw new IOException("定位表中原件记录不完整，请检查 PDF 校验值。");
                     Path pdf=pdfPath(file, col[4]);
                     files.put(col[1],new Source(col[1],Integer.parseInt(col[2]),col[3],pdf));
+                }else if(col[0].equals("A")&&col.length==4){
+                    abstractKeys.put(col[1],col);
                 }else if(col[0].equals("N")){
                     List<Zone> list=new ArrayList<>();
                     for(String region:col[6].split("~")){
@@ -376,11 +518,12 @@ final class PaperPanel extends JPanel {
                         if(f==null||p<1||p>f.pages)throw new IOException("页码与原文不符");
                         list.add(new Zone(f.id,p,rect(parts[2]),parts[3],boxes));
                     }
-                    entries.put(col[1],new Entry(col[2],col[3],col[4],col[5].replace("\\n","\n"),List.copyOf(list),col[7].replace("\\n","\n")));
+                    entries.put(col[1],new Entry(col[2],col[3],col[4],readingText(col[3],col[5].replace("\\n","\n")),
+                        List.copyOf(list),col[7].replace("\\n","\n")));
                 }
             }
         }
-        return new Library(files,entries);
+        return new Library(files,entries,abstractKeys);
     }
     void clearSelection(){
         if(worker.isShutdown())return;
@@ -509,7 +652,7 @@ final class PaperPanel extends JPanel {
     }
     private void display(List<Sheet> shots,boolean top){
         Point old=scroll.getViewport().getViewPosition();
-        tracking=true;paper.removeAll();int width=available();
+        tracking=true;translation=null;paper.removeAll();int width=available();
         sectionAt.clear();sectionSource.clear();
         boolean linked=sections.isVisible();
         boolean overview=!original && current.abstractView();
@@ -545,9 +688,15 @@ final class PaperPanel extends JPanel {
             if(current.mode.equals("整图定位"))details("子图说明",current.desc,false,width);
             if(current.mode.equals("附表"))details("表格说明",current.desc,false,width);
             boolean hasReading=current.mode.equals("附表")||current.mode.equals("整图定位");
-            if(current.hasTranslation())
-                details("中文摘要",current.notes.substring("中文摘要\n".length()),false,width);
-            else if(!hasReading || !structuredNotes(width))
+            if(current.hasTranslation()){
+                String text=current.notes.substring("中文摘要\n".length());
+                var runs=abstractRuns(text,book.abstractKeys.get(last));
+                if(runs.isEmpty())details("中文摘要",text,false,width);
+                else{
+                    translation=new AbstractText(text,runs);
+                    addNote("中文摘要",translation,width);
+                }
+            }else if(!hasReading || !structuredNotes(width))
                 details("核读说明",current.notes,false,width);
             if(current.mode.equals("整图"))details("作者原图注",current.quote,true,width);
             if(current.mode.equals("整图定位"))details("英文图注与原文摘录",current.quote,true,width);

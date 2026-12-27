@@ -92,6 +92,7 @@ public final class Activator implements BundleActivator {
         if(model!=active || !java.util.Objects.equals(file,path) || !java.util.Objects.equals(id,node)){
             model=active;file=path;node=id;panel.select(file,node,sel.getText());
         }
+        panel.syncAbstractColors(sel);
     }
     @Override public void stop(BundleContext context){
         run=null;
