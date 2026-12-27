@@ -18,6 +18,8 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 final class PaperPanel extends JPanel {
+    private static final double DEFAULT_ZOOM=0.55;
+    private static String zoomLabel(double value){return Math.round(value*100)+"%";}
     static final Color WHITE=Color.WHITE, INK=new Color(0x1B3239), ACCENT=new Color(0x006960), SOFT=new Color(0xEDF2F1), DIM=new Color(0x587174);
     static final float FONT_SCALE=Math.max(1f,Math.min(1.55f,UIManager.getFont("Label.font").getSize2D()/12f));
     static final Font NORMAL=new Font("Microsoft YaHei",Font.PLAIN,14);
@@ -34,7 +36,7 @@ final class PaperPanel extends JPanel {
     };
     private final JLabel type=label("论文阅读",12,true,ACCENT);
     private final JTextArea title=new JTextArea("打开导图，点选节点");
-    private final JButton counter=button("—","输入页码跳转"),percent=button("100%","恢复适宽");
+    private final JButton counter=button("—","输入页码跳转"),percent=button(zoomLabel(DEFAULT_ZOOM),"恢复适宽");
     private final JPanel paper=box(SOFT);
     private final JPanel sections=new JPanel(new GridLayout(1,4,4,0));
     private final Map<String,Component> sectionAt=new LinkedHashMap<>();
@@ -65,7 +67,7 @@ final class PaperPanel extends JPanel {
     private String sid="";
     private int page=1;
     private boolean original=false;
-    private double zoom=1;
+    private double zoom=DEFAULT_ZOOM;
     private boolean manual=false;
     private static JLabel label(String t,int sz,boolean bold,Color color){
         JLabel a=new JLabel(t);a.putClientProperty("html.disable",Boolean.TRUE);
@@ -280,7 +282,7 @@ final class PaperPanel extends JPanel {
         on(back,ok&&!original&&!manual);on(full,ok&&original);
         layoutReader();
         counter.setText(ok?page+" / "+f.pages:"—");
-        percent.setText(Math.round(zoom*100)+"%");
+        percent.setText(zoomLabel(zoom));
         type.setText(!ok?"论文阅读":(manual?"本机 PDF":sid.equals("S1")?"主文":"补充材料")+"   /   "+(original?"原始页":current.mode));
     }
     private void heading(String s){
@@ -362,7 +364,7 @@ final class PaperPanel extends JPanel {
         }else if(book!=null&&!manual)bind();
     }
     private void bind(){
-        current=book.entries.get(last);zoom=1;
+        current=book.entries.get(last);zoom=DEFAULT_ZOOM;
         if(current!=null){heading(current.title);focus();here=resume.getOrDefault(last,"整图");}
         else{
             workId++;visible=List.of();update();heading("论文阅读");
@@ -372,7 +374,7 @@ final class PaperPanel extends JPanel {
     private void focus(){
         if(current==null)return;
         if(manual){manual=false;File f=map;map=null;select(f,last,labelText);return;}
-        original=false;zoom=1;visible=current.zones;here="整图";
+        original=false;zoom=DEFAULT_ZOOM;visible=current.zones;here="整图";
         if(!visible.isEmpty()){sid=visible.get(0).sid;page=visible.get(0).page;}
         render(true);
     }
@@ -398,7 +400,7 @@ final class PaperPanel extends JPanel {
                 SwingUtilities.invokeLater(()->{
                     if(stamp!=libraryId)return;
                     book=new Library(Map.of("USER",new Source("USER",count,"",picked.toPath())),Map.of());
-                    manual=true;zoom=1;sid="USER";heading(picked.getName());
+                    manual=true;zoom=DEFAULT_ZOOM;sid="USER";heading(picked.getName());
                     current=new Entry("原始页",picked.getName(),"","",List.of(),"");
                     pageAt(1);back.setEnabled(map!=null);
                 });

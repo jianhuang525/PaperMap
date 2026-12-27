@@ -106,16 +106,21 @@ public final class ReaderSmoke {
             String zone="S1|1|0,0,1,1|F|~S1|1|0,.5,1,.9|C|~S1|2|0,0,1,1|R|.1,.2,.7,.3";
             Files.write(refs,List.of("PaperMap\t1\ttest","D\tS1\t2\t"+digest+"\t../"+doc.getFileName(),
                 "D\tS2\t2\t"+digest+"\t"+doc,
-                "N\tID_a\t整图定位\tTest\tExample\t"+noteText("　","\\n")+"\t"+zone+"~S2|1|0,0,1,1|R|\t"));
+                "N\tID_a\t整图定位\tTest\tExample\t"+noteText("　","\\n")+"\t"+zone+"~S2|1|0,0,1,1|R|\t",
+                "N\tID_b\t正文定位\tText\tExample\t\tS1|2|0,0,1,1|H|\t"));
             SwingUtilities.invokeAndWait(()->{
                 panel=new PaperPanel();panel.setSize(730,800);panel.doLayout();
                 panel.select(map.toFile(),"ID_a","Example");
             });
             waitFor("原图注");waitFor("结果解读");waitFor("对应正文");
-            click("原页");waitFor("1 / 2");click("›");waitFor("2 / 2");
-            click("定位");waitFor("原图注");waitFor("1 / 2");
+            waitFor("55%");click("+");waitFor("67%");
+            click("原页");waitFor("1 / 2");click("›");waitFor("2 / 2");waitFor("67%");
+            click("定位");waitFor("原图注");waitFor("1 / 2");waitFor("55%");
+            click("适宽");waitFor("100%");
             click("+");waitFor("122%");click("122%");waitFor("100%");
-            System.out.println("PASS: source, sections, paging, return, zoom and fit");
+            SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_b","Text"));
+            waitFor("2 / 2");waitFor("55%");
+            System.out.println("PASS: source, sections, paging, 55% default, focus, fit and node change");
         }finally{
             if(panel!=null)SwingUtilities.invokeAndWait(()->panel.close());
             for(Path current:List.of(base,dir,doc,refs))current.toFile().deleteOnExit();
