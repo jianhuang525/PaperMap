@@ -16,6 +16,7 @@
 !/src/*.md
 !/src/*.txt
 !/src/MANIFEST.MF
+!/src/freeplane-1.13.5.sha256
 !/src/papermap.ico
 /tests/*
 !/tests/*.java

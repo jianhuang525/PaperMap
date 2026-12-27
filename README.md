@@ -53,6 +53,8 @@ Get-Content .\PaperMap-1.1.0-win64-Setup.exe.sha256
 ./src/build.ps1 -Freeplane "./Deps/Freeplane" -PdfBox "./Deps/pdfbox-app-3.0.6.jar" -Python "python"
 ```
 
+构建只接受与 [Freeplane 文件清单](src/freeplane-1.13.5.sha256) 一致的 1.13.5 Windows 发行文件，保留其中的原版帮助导图。新增依赖、插件或帮助文件时，先核对上游来源和差异。阅读器缺少核心类或夹带未登记文件时打包会停止。请使用独立的空构建目录，避免覆盖已发布的安装包。
+
 打包结果位于 release。定位生成器还需要 pdfplumber。组件只从本地读取导图和 PDF，不依赖外部服务。发布前请单独核对所包含的第三方许可和对应源码。
 
 ## 许可证
@@ -71,6 +73,12 @@ git switch -c feature/reading-layout origin/release/v1.1.0
 
 ```powershell
 ./tests/check.ps1 -App ./build/app
+```
+
+上面的测试检查阅读切换、导图索引和插件生命周期。生成器和安装清单另有离线测试，使用带 Pillow、pdfplumber、ReportLab、pypdf、pypdfium2 的 Python 环境。
+
+```powershell
+python -B -m unittest discover -s tests -p "test_*.py"
 ```
 
 [查看版本差异说明](CHANGELOG.md)

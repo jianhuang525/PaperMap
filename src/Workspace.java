@@ -4,6 +4,11 @@ import org.freeplane.core.resources.ResourceController;
 import org.freeplane.features.mode.Controller;
 import org.freeplane.features.map.NodeModel;
 import org.freeplane.features.map.MapModel;
+import org.freeplane.features.map.MapController;
+import org.freeplane.features.map.IMapChangeListener;
+import org.freeplane.features.map.INodeChangeListener;
+import org.freeplane.features.map.NodeMoveEvent;
+import org.freeplane.features.map.NodeDeletionEvent;
 import org.freeplane.view.swing.map.MapView;
 import org.freeplane.view.swing.map.NodeView;
 
@@ -99,7 +104,14 @@ final class Workspace extends JPanel {
     private final javax.swing.Timer ratioSave;
     private final javax.swing.Timer queryTimer;
     private final List<NodeModel> hits=new ArrayList<>();
-    private String previousQuery="";
+    private MapController observed;
+    private boolean indexDirty=true,closed=false;
+    private final INodeChangeListener textChange=e->indexDirty=true;
+    private final IMapChangeListener treeChange=new IMapChangeListener(){
+        public void onNodeInserted(NodeModel parent,NodeModel child,int index){indexDirty=true;}
+        public void onNodeDeleted(NodeDeletionEvent event){indexDirty=true;}
+        public void onNodeMoved(NodeMoveEvent event){indexDirty=true;}
+    };
     private int result=-1;
     private final List<NodeModel> figures=new ArrayList<>();
     private int figure=-1;
@@ -144,7 +156,7 @@ final class Workspace extends JPanel {
             public void insertUpdate(DocumentEvent e){reset();}
             public void removeUpdate(DocumentEvent e){reset();}
             public void changedUpdate(DocumentEvent e){reset();}
-            void reset(){previousQuery="";result=-1;queryTimer.restart();}
+            void reset(){result=-1;queryTimer.restart();}
         });
         search.addActionListener(e->find(1));
         pdf.wireFigures(()->figureMove(-1),()->figureMove(1));
@@ -168,6 +180,7 @@ final class Workspace extends JPanel {
         put(tools,minus,scale,plus,fit,edit);
         left.add(tools,BorderLayout.NORTH);
         adjust=new javax.swing.Timer(160,e->{
+            if(closed||model==null)return;
             MapView view=view();
             if(view!=null&&view.isShowing()&&mode!=2){if(autoFit)fitCanvas(view);else keepVisible(view,false);}
         });adjust.setRepeats(false);
@@ -177,8 +190,8 @@ final class Workspace extends JPanel {
                 prefs.putDouble("split",fraction);split.setResizeWeight(fraction);
             }
         });ratioSave.setRepeats(false);
-        split.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY,e->{if(initialized&&!changing&&mode==1)ratioSave.restart();});
-        left.addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){sizeControls();adjust.restart();}});
+        split.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY,e->{if(!closed&&initialized&&!changing&&mode==1)ratioSave.restart();});
+        left.addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){if(!closed){sizeControls();adjust.restart();}}});
         addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){sizeControls();}});
         var props=ResourceController.getResourceController();
         if(!props.getBooleanProperty("papermap.navigation.v110",false)){
@@ -187,7 +200,7 @@ final class Workspace extends JPanel {
             props.setProperty("mouse_over_folding","disabled");
             props.setProperty("papermap.navigation.v110",true);
         }
-        SwingUtilities.invokeLater(()->{showMode(1);sizeControls();initialized=true;});
+        SwingUtilities.invokeLater(()->{if(!closed){showMode(1);sizeControls();initialized=true;}});
     }
     private void sizeControls(){
         int w=getWidth(),l=left.getWidth();
@@ -233,7 +246,7 @@ final class Workspace extends JPanel {
         split.setResizeWeight(s==1?fraction:(s==0?1:0));
         split.revalidate();revalidate();
         SwingUtilities.invokeLater(()->{
-            if(serial!=resizing)return;
+            if(closed||serial!=resizing)return;
             split.setDividerLocation(mode==1?fraction:(mode==0?1.0:0.0));
             changing=false;sizeControls();adjust.restart();if(mode!=2)mapFocus();
         });
@@ -266,7 +279,7 @@ final class Workspace extends JPanel {
         float v=Math.min(1.65f,Math.max(min,best));
         commanded=false;
         if(Math.abs(v-z)>.065f)controller().getMapViewManager().setZoom(v);
-        javax.swing.Timer later=new javax.swing.Timer(115,e->{if(view()==m&&m.isShowing()&&autoFit)keepVisible(m,true);});later.setRepeats(false);later.start();
+        javax.swing.Timer later=new javax.swing.Timer(115,e->{if(!closed&&model!=null&&view()==m&&m.isShowing()&&autoFit)keepVisible(m,true);});later.setRepeats(false);later.start();
     }
     private void keepVisible(MapView m,boolean all){
         var root=m.getRoot();if(root==null)return;
@@ -292,7 +305,7 @@ final class Workspace extends JPanel {
         }
     }
     private void gotoNode(NodeModel n){
-        if(n==null||n.getMap()!=model)return;
+        if(!attached(model,n))return;
         if(mode==2)showMode(1);
         var c=controller();var control=c.getModeController().getMapController();
         for(NodeModel parent:n.getPathToRoot()){
@@ -302,17 +315,33 @@ final class Workspace extends JPanel {
         c.getSelection().selectAsTheOnlyOneSelected(n);c.getSelection().scrollNodeToVisible(n);
         adjust.restart();
     }
+    static boolean attached(MapModel model,NodeModel n){
+        return model!=null && n!=null && n.getMap()==model &&
+            (n==model.getRootNode() || n.isDescendantOf(model.getRootNode()));
+    }
+    static NodeModel paperResults(NodeModel root){
+        NodeModel top=root;
+        if(root.getChildCount()==1 && "摘要".equals(root.getChildren().get(0).getText().strip()))
+            top=root.getChildren().get(0);
+        // A literal "结果" alone is common in ordinary maps. Require the paper structure.
+        if(top==root){
+            Set<String> names=new HashSet<>();
+            for(NodeModel n:top.getChildren())names.add(n.getText().strip());
+            if(!names.containsAll(List.of("前言","方法","结果","意义")))return null;
+        }
+        for(NodeModel n:top.getChildren())if("结果".equals(n.getText().strip()))return n;
+        return null;
+    }
     private void home(){
         if(model==null)return;
         var root=model.getRootNode();if(root==null)return;
         search.setText("");matches.setText("");
         var c=controller();var control=c.getModeController().getMapController();
-        NodeModel abs=root.getChildCount()==1?root.getChildren().get(0):null;
-        NodeModel results=abs==null?null:abs.getChildren().stream().filter(n->"结果".equals(n.getText())).findFirst().orElse(null);
-        if(results!=null&&"摘要".equals(abs.getText())&&results.getChildCount()>0){
+        NodeModel results=paperResults(root);
+        if(results!=null&&results.hasChildren()){
             gotoNode(results);
             if(control.isFolded(results))control.unfold(results,c.getSelection().getFilter());
-            for(NodeModel branch:abs.getChildren())if(branch!=results&&branch.hasChildren()&&!control.isFolded(branch))control.fold(branch);
+            for(NodeModel branch:results.getParentNode().getChildren())if(branch!=results&&branch.hasChildren()&&!control.isFolded(branch))control.fold(branch);
             for(NodeModel result:results.getChildren())if(result.hasChildren()&&!control.isFolded(result))control.fold(result);
         }else gotoNode(root);
         fitMap();
@@ -321,16 +350,20 @@ final class Workspace extends JPanel {
         int i=at+delta;
         while(i>=0&&i<trace.size()){
             var n=trace.get(i);
-            if(n.getMap()==model&&(n.isRoot()||n.getParentNode()!=null)){at=i;gotoNode(n);return;}
+            if(attached(model,n)){at=i;gotoNode(n);return;}
             i+=delta;
         }
     }
     private static String normalize(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{Z}._·-]+","");}
     private void index(){
         String q=normalize(search.getText());
-        if(!q.isEmpty()&&q.equals(previousQuery)&&hits.stream().allMatch(n->n.isRoot()||n.getParentNode()!=null))return;
-        result=-1;previousQuery=q;hits.clear();
-        if(q.isEmpty()||model==null){matches.setText("");return;}
+        List<NodeModel> found=searchNodes(model,q);
+        if(!hits.equals(found)){result=-1;hits.clear();hits.addAll(found);}
+        matches.setText(q.isEmpty()||model==null?"":hits.size()+" 项");
+    }
+    static List<NodeModel> searchNodes(MapModel model,String q){
+        var hits=new ArrayList<NodeModel>();
+        if(q.isEmpty()||model==null||model.getRootNode()==null)return hits;
         var queued=new ArrayDeque<NodeModel>();queued.add(model.getRootNode());
         var later=new ArrayList<NodeModel>();
         while(!queued.isEmpty()){
@@ -342,11 +375,11 @@ final class Workspace extends JPanel {
             }
             queued.addAll(n.getChildren());
         }
-        hits.addAll(later);matches.setText(hits.size()+" 项");
+        hits.addAll(later);return hits;
     }
-    private void scanFigures(){
-        figures.clear();figure=-1;
-        if(model==null)return;
+    static List<NodeModel> figureNodes(MapModel model){
+        var figures=new ArrayList<NodeModel>();
+        if(model==null||model.getRootNode()==null)return figures;
         var queue=new ArrayDeque<NodeModel>();queue.add(model.getRootNode());
         while(!queue.isEmpty()){
             NodeModel n=queue.removeFirst();
@@ -354,9 +387,21 @@ final class Workspace extends JPanel {
             if(key!=null&&key.matches("ID_P[0-9]+")&&n.getText().strip().startsWith("Fig."))figures.add(n);
             queue.addAll(n.getChildren());
         }
-        figures.sort(Comparator.comparingInt(n->Integer.parseInt(n.getID().substring(4))));
+        figures.sort(Comparator.comparing(n->new java.math.BigInteger(n.getID().substring(4))));
+        return figures;
+    }
+    private void refreshNavigation(NodeModel sel){
+        if(indexDirty){
+            indexDirty=false;
+            figures.clear();figures.addAll(figureNodes(model));
+            if(!search.getText().isEmpty())index();
+        }
+        figure=-1;
+        for(NodeModel a=sel;a!=null&&figure<0;a=a.getParentNode())figure=figures.indexOf(a);
+        pdf.figureState(!figures.isEmpty(),figure!=0,figure<figures.size()-1);
     }
     private void figureMove(int delta){
+        if(indexDirty)refreshNavigation(selected);
         int dest=figure<0?(delta<0?figures.size()-1:0):figure+delta;
         if(dest>=0&&dest<figures.size()){
             boolean reading=mode==2;
@@ -379,16 +424,18 @@ final class Workspace extends JPanel {
             }
             edit.on(nativeTools.isVisible());
         }
-        if(model!=sel.getMap()){
-            model=sel.getMap();at=-1;trace.clear();selected=null;search.setText("");previousQuery="";scanFigures();autoFit=true;commanded=false;fitted=null;fit.on(true);adjust.restart();
+        MapController control=c.getModeController().getMapController();
+        if(model!=sel.getMap()||observed!=control){
+            clearSelection();
+            model=sel.getMap();observed=control;
+            observed.addNodeChangeListener(textChange);observed.addMapChangeListener(treeChange);
+            autoFit=true;commanded=false;fit.on(true);adjust.restart();
         }
         boolean changed=selected!=sel;
         boolean now=c.getModeController().getMapController().isFolded(sel);
+        if(changed||indexDirty)refreshNavigation(sel);
         if(changed){
             selected=sel;
-            figure=-1;
-            for(NodeModel a=sel;a!=null&&figure<0;a=a.getParentNode())figure=figures.indexOf(a);
-            pdf.figureState(!figures.isEmpty(),figure!=0,figure<figures.size()-1);
             if(at<0||trace.get(at)!=sel){
                 while(trace.size()>at+1)trace.remove(trace.size()-1);
                 trace.add(sel);if(trace.size()>100)trace.remove(0);at=trace.size()-1;
@@ -411,5 +458,16 @@ final class Workspace extends JPanel {
             if(r!=null){Rectangle a=r.getInnerBounds();if(lastW!=a.width||lastH!=a.height){lastW=a.width;lastH=a.height;adjust.restart();}}
         }
     }
-    void close(){adjust.stop();ratioSave.stop();queryTimer.stop();}
+    void clearSelection(){
+        if(observed!=null){
+            observed.removeNodeChangeListener(textChange);observed.removeMapChangeListener(treeChange);
+            observed=null;
+        }
+        model=null;selected=null;fitted=null;indexDirty=true;
+        at=result=figure=-1;trace.clear();hits.clear();figures.clear();
+        search.setText("");queryTimer.stop();matches.setText("");location.setText("导图");
+        undoNav.setEnabled(false);redoNav.setEnabled(false);branch.setEnabled(false);
+        pdf.figureState(false,false,false);
+    }
+    void close(){closed=true;clearSelection();adjust.stop();ratioSave.stop();}
 }

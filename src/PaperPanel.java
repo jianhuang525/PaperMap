@@ -68,7 +68,7 @@ final class PaperPanel extends JPanel {
     private String lastLayout="";
     private final javax.swing.Timer resize;
     private volatile int workId=0;
-    private int libraryId=0;
+    private volatile int libraryId=0;
     private File map;
     private String last="",labelText="";
     private Library book;
@@ -160,10 +160,10 @@ final class PaperPanel extends JPanel {
                 e.consume();zoomTo(zoom*Math.pow(1.12,-e.getPreciseWheelRotation()),SwingUtilities.convertPoint(scroll,e.getPoint(),scroll.getViewport()));
             }
         });
-        scroll.getVerticalScrollBar().addAdjustmentListener(e->syncSection());
+        scroll.getViewport().addChangeListener(e->syncSection());
         resize=new javax.swing.Timer(150,e->{if(!visible.isEmpty())render(false);});resize.setRepeats(false);
         scroll.getViewport().addComponentListener(new ComponentAdapter(){int w;
-          public void componentResized(ComponentEvent e){int n=e.getComponent().getWidth();if(Math.abs(n-w)>4){w=n;resize.restart();}}});
+          public void componentResized(ComponentEvent e){int n=e.getComponent().getWidth();if(Math.abs(n-w)>4){w=n;if(!worker.isShutdown())resize.restart();}}});
         message("PDF 阅读","选中导图中的文字或图号查看对应证据。也可手动打开本机 PDF。");
     }
     void wireFigures(Runnable before,Runnable after){
@@ -205,16 +205,29 @@ final class PaperPanel extends JPanel {
         for(var pair:tabs.entrySet())on(pair.getValue(),pair.getKey().equals(name));
     }
     private void syncSection(){
-        if(tracking||original||!sections.isShowing()||sectionAt.isEmpty())return;
-        int y=scroll.getViewport().getViewPosition().y;
-        int h=scroll.getViewport().getHeight();
-        int end=Math.max(0,paper.getHeight()-h);
-        String target="整图";
-        for(var pair:sectionAt.entrySet()){
-            if(pair.getValue().getY()<=y+Math.min(90,h/5)||end>0&&y>=end-1)target=pair.getKey();
+        if(tracking||original||current==null||visible.isEmpty())return;
+        Rectangle view=scroll.getViewport().getViewRect();
+        if(view.isEmpty())return;
+        Zone z=null;
+        if(sections.isVisible()&&!sectionAt.isEmpty()){
+            int end=Math.max(0,paper.getHeight()-view.height);
+            String target="整图";
+            for(var pair:sectionAt.entrySet()){
+                if(pair.getValue().getY()<=view.y+Math.min(90,view.height/5)||end>0&&view.y>=end-1)target=pair.getKey();
+            }
+            if(!target.equals(here))highlightTab(target);
+            if(target.equals("结果解读"))z=sectionSource.get(target);
         }
-        if(!target.equals(here))highlightTab(target);
-        Zone z=sectionSource.get(target);
+        // Tabs point to the first occurrence. The page controls follow the most visible sheet.
+        int best=0;
+        for(Component component:paper.getComponents()){
+            if(!(component instanceof Surface surface))continue;
+            Rectangle shown=view.intersection(surface.getBounds());
+            if(!shown.isEmpty()&&shown.height>best){
+                best=shown.height;z=surface.s.z;
+            }
+        }
+        if(z!=null&&current.abstractView()&&z.sid.equals("Card"))z=current.primary();
         if(z!=null&&(page!=z.page||!sid.equals(z.sid))){
             sid=z.sid;page=z.page;update();
         }
@@ -227,8 +240,6 @@ final class PaperPanel extends JPanel {
         if(first==null||z==null||original||current==null||!first.isShowing())return;
         tracking=true;highlightTab(name);
         sid=z.sid;page=z.page;update();
-        counter.setText(page+" / "+book.files.get(sid).pages);
-        prev.setEnabled(page>1);next.setEnabled(page<book.files.get(sid).pages);
         int bottom=Math.max(0,paper.getHeight()-scroll.getViewport().getHeight());
         scroll.getViewport().setViewPosition(new Point(0,Math.min(bottom,Math.max(0,first.getY()-10))));
         tracking=false;
@@ -279,7 +290,11 @@ final class PaperPanel extends JPanel {
     private int anchorX,anchorY;
     private int available(){return Math.max(230,scroll.getViewport().getWidth()-36);}
     private void message(String status,String text){
+        tracking=true;
+        sectionAt.clear();sectionSource.clear();
+        tabs.values().forEach(b->b.setEnabled(false));
         paper.removeAll();details(status,text,false,available());paper.revalidate();paper.repaint();
+        tracking=false;
         if(visible.isEmpty())sections.setVisible(false);
     }
     private void update(){
@@ -367,15 +382,28 @@ final class PaperPanel extends JPanel {
         }
         return new Library(files,entries);
     }
+    void clearSelection(){
+        if(worker.isShutdown())return;
+        resize.stop();workId++;libraryId++;
+        map=null;last="";labelText="";book=null;current=null;visible=List.of();
+        manual=false;original=false;sid="";page=1;zoom=DEFAULT_ZOOM;
+        resume.clear();pendingAnchor=-1;here="整图";
+        figureState(false,false,false);
+        update();heading("打开导图，点选节点");
+        message("PDF 阅读","选中导图中的文字或图号查看对应证据。也可手动打开本机 PDF。");
+        worker.execute(this::clear);
+    }
     void select(File file,String id,String text){
+        if(worker.isShutdown())return;
         if(last!=null && !last.isEmpty() && !manual && !original && sections.isVisible())resume.put(last,here);
         if(!Objects.equals(file,map))resume.clear();
         last=id;labelText=text;
-        if(!Objects.equals(file,map)){
+        if(!Objects.equals(file,map)||(file==null&&book==null)){
             map=file;book=null;current=null;manual=false;visible=List.of();workId++;int stamp=++libraryId;
             update();heading("正在读取本地索引");message("论文阅读","正在准备文献视图…");
             worker.execute(()->{
                 clear();
+                if(stamp!=libraryId)return;
                 try{
                     Library data=file==null?new Library(Map.of(),Map.of()):load(file.toPath().toAbsolutePath());
                     SwingUtilities.invokeLater(()->{if(stamp==libraryId){book=data;bind();}});
@@ -399,7 +427,7 @@ final class PaperPanel extends JPanel {
         render(true);
     }
     private void pageAt(int n){
-        if(book==null||!book.files.containsKey(sid)||n<1||n>book.files.get(sid).pages)return;
+        if(current==null||book==null||!book.files.containsKey(sid)||n<1||n>book.files.get(sid).pages)return;
         page=n;original=true;
         List<double[]> marks=new ArrayList<>();String type="";
         for(Zone z:current.zones)if(z.sid.equals(sid)&&z.page==n){marks.addAll(z.marks);type=z.type;}
@@ -409,11 +437,13 @@ final class PaperPanel extends JPanel {
         SwingUtilities.invokeLater(()->{if(stamp==libraryId){heading("无法载入资料");message("请检查定位表或 PDF",ex.getMessage()==null?"格式不支持":ex.getMessage());}});
     }
     private void choose(){
+        int opened=libraryId;
         JFileChooser chooser=new JFileChooser(map==null?null:map.getParentFile());
         chooser.setFileFilter(new FileNameExtensionFilter("PDF 文件","pdf"));
-        if(chooser.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION)return;
+        if(chooser.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION||opened!=libraryId||worker.isShutdown())return;
         File picked=chooser.getSelectedFile();workId++;int stamp=++libraryId;
         worker.execute(()->{
+            if(stamp!=libraryId)return;
             try{
                 PDDocument doc=Loader.loadPDF(picked);
                 clear();docs.put("USER",doc);int count=doc.getNumberOfPages();
@@ -455,7 +485,7 @@ final class PaperPanel extends JPanel {
     private void render(boolean top){
         int token=++workId;update();
         boolean linked=!original&&current!=null&&current.mode.startsWith("整图")&&visible.stream().anyMatch(s->s.type.startsWith("C"));
-        if(top){pendingAnchor=-1;sectionAt.clear();sectionSource.clear();tabs.values().forEach(b->b.setEnabled(false));}
+        if(top)pendingAnchor=-1;
         sections.setVisible(linked);
         if(visible.isEmpty()){
             if(current!=null)message(current.desc,current.notes.isEmpty()?"请展开对应的证据或图表节点。":current.notes);
@@ -526,7 +556,7 @@ final class PaperPanel extends JPanel {
         paper.revalidate();paper.repaint();
         int displayed=workId;
         SwingUtilities.invokeLater(()->{
-            if(displayed!=workId){tracking=false;return;}
+            if(displayed!=workId)return;
             if(top&&linked&&!here.equals("整图")&&sectionAt.containsKey(here)){
                 jump(here);tracking=false;return;
             }
@@ -537,9 +567,9 @@ final class PaperPanel extends JPanel {
                 port.setViewPosition(new Point(Math.max(0,Math.min(anchorX,paper.getWidth()-port.getWidth())),Math.max(0,Math.min(y,paper.getHeight()-port.getHeight()))));
                 pendingAnchor=-1;
             }else if(top)scroll.getViewport().setViewPosition(new Point());
-            else if(linked&&!here.equals("整图"))jump(here);
             else scroll.getViewport().setViewPosition(old);
             tracking=false;
+            syncSection();
         });
     }
     final class Surface extends JComponent {
@@ -551,7 +581,12 @@ final class PaperPanel extends JPanel {
             Dimension d=new Dimension(w,(int)Math.ceil(w*ratio));setPreferredSize(d);setMinimumSize(d);setMaximumSize(d);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setToolTipText("双击切换定位与原始页");
-            addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2){if(original&&!manual)focus();else if(current.abstractView()&&s.z.sid.equals("Card"))pageAt(current.primary().page);else{sid=s.z.sid;pageAt(s.z.page);}}}});
+            addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){
+                if(e.getClickCount()!=2||getParent()!=paper||current==null)return;
+                if(original&&!manual){focus();return;}
+                Zone z=current.abstractView()&&s.z.sid.equals("Card")?current.primary():s.z;
+                sid=z.sid;pageAt(z.page);
+            }});
         }
         protected void paintComponent(Graphics g){
             Graphics2D gg=(Graphics2D)g.create();
@@ -576,5 +611,5 @@ final class PaperPanel extends JPanel {
         }
     }
     private void clear(){cache.clear();for(PDDocument d:docs.values())try{d.close();}catch(IOException ignored){}docs.clear();}
-    void close(){resize.stop();workId++;libraryId++;worker.execute(this::clear);worker.shutdown();}
+    void close(){clearSelection();worker.shutdown();}
 }

@@ -33,6 +33,46 @@ public final class ReaderSmoke {
     static void click(String label)throws Exception{
         SwingUtilities.invokeAndWait(()->((JButton)lookup(panel,label)).doClick());
     }
+    private static JScrollPane reader(){
+        return (JScrollPane)((BorderLayout)panel.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+    }
+    static List<PaperPanel.Surface> sheets(){
+        Container paper=(Container)reader().getViewport().getView();
+        return java.util.Arrays.stream(paper.getComponents()).filter(PaperPanel.Surface.class::isInstance)
+                .map(PaperPanel.Surface.class::cast).toList();
+    }
+    static void awaitSheets(int count)throws Exception{
+        for(int n=0;n<100;n++){
+            boolean[] found={false};
+            SwingUtilities.invokeAndWait(()->found[0]=sheets().size()==count);
+            if(found[0]){
+                SwingUtilities.invokeAndWait(()->layout(reader()));
+                return;
+            }
+            Thread.sleep(80);
+        }
+        throw new AssertionError("Expected "+count+" rendered sheets");
+    }
+    private static void scrollTo(int index,int page)throws Exception{
+        SwingUtilities.invokeAndWait(()->{
+            layout(reader());
+            var port=reader().getViewport();
+            var sheet=sheets().get(index);
+            int bottom=port.getViewSize().height-port.getHeight();
+            port.setViewPosition(new Point(0,Math.min(bottom,sheet.getY()+20)));
+            if(!port.getViewRect().intersects(sheet.getBounds())||lookup(panel,page+" / 2")==null
+                    ||lookup(panel,"‹").isEnabled()!=(page>1)||lookup(panel,"›").isEnabled()!=(page<2))
+                throw new AssertionError("Wrong page at sheet "+index);
+        });
+    }
+    private static void checkOriginal(String source,int page)throws Exception{
+        click("原页");awaitSheets(1);
+        SwingUtilities.invokeAndWait(()->{
+            var zone=sheets().get(0).s.z();
+            if(!source.equals(zone.sid())||zone.page()!=page||!java.util.Arrays.equals(zone.clip(),PaperPanel.ALL))
+                throw new AssertionError("Wrong original: "+zone);
+        });
+    }
     private static final String[] heads={"研究目的","关键现象","生物学解释","跨图联读","他人解读","独立判断","科研借鉴"};
     private static final String[] bodies={
         "停用补充剂后，菌群差异能维持多久？",
@@ -108,10 +148,11 @@ public final class ReaderSmoke {
                 "D\tS2\t2\t"+digest+"\t"+doc,
                 "N\tID_a\t整图定位\tTest\tExample\t"+noteText("　","\\n")+"\t"+zone+"~S2|1|0,0,1,1|R|\t",
                 "N\tID_b\t正文定位\tText\tExample\t\tS1|2|0,0,1,1|H|.1,.2,.8,.3\t",
+                "N\tID_pages\t正文定位\tPages\tExample\t\tS1|1|0,0,1,1|H|~S1|2|0,0,1,1|H|\t",
                 "D\tCard\t2\t"+digest+"\t../"+doc.getFileName(),
                 "N\tID_title\t文献信息\tTitle\tInfo\t中文摘要\\n译文内容\tCard|1|0,0,1,1|T|~S1|2|0,0,1,1|H|.1,.2,.8,.3\t"));
             SwingUtilities.invokeAndWait(()->{
-                panel=new PaperPanel();panel.setSize(730,800);panel.doLayout();
+                panel=new PaperPanel();panel.setSize(730,500);layout(panel);
                 panel.select(map.toFile(),"ID_a","Example");
             });
             waitFor("原图注");waitFor("结果解读");waitFor("对应正文");
@@ -127,10 +168,15 @@ public final class ReaderSmoke {
             SwingUtilities.invokeAndWait(()->{
                 if(lookup(panel,"高亮").isEnabled())throw new AssertionError("Overview still has highlight");
             });
-            click("原页");waitFor("2 / 2");click("定位");
+            awaitSheets(2);scrollTo(0,2);checkOriginal("S1",2);click("定位");
             SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_b","Text"));
             waitFor("高亮");
             System.out.println("PASS: source, sections, zoom, abstract page and scoped highlights");
+            SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_pages","Pages"));
+            awaitSheets(2);scrollTo(1,2);scrollTo(0,1);scrollTo(1,2);checkOriginal("S1",2);
+            SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_a","Example"));
+            awaitSheets(4);scrollTo(2,2);scrollTo(3,1);checkOriginal("S2",1);
+            System.out.println("PASS: continuous text and repeated sections follow the visible PDF source and page");
         }finally{
             if(panel!=null)SwingUtilities.invokeAndWait(()->panel.close());
             for(Path current:List.of(base,dir,doc,refs))current.toFile().deleteOnExit();

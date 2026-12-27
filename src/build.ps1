@@ -7,7 +7,7 @@ $build=Join-Path (Split-Path $src) 'build'
 $app=Join-Path $build 'app'
 $module=Join-Path $app 'plugins\org.freeplane.plugin.paperreader'
 $classes=Join-Path $build 'classes'
-if(Test-Path -LiteralPath $app){throw 'Use a fresh build directory'}
+if((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $classes)){throw 'Use a fresh build directory'}
 if((Get-FileHash -LiteralPath $PdfBox).Hash -ne '28948291A7D6ADDB91A158292F2E9348D2143720E25A9C87C91BBDD4B088475F'){throw 'PDFBox version mismatch'}
 $null=[IO.Directory]::CreateDirectory($app)
 $null=[IO.Directory]::CreateDirectory((Join-Path (Split-Path $src) 'release'))
@@ -20,7 +20,9 @@ Copy-Item -LiteralPath $PdfBox -Destination "$module\lib\pdfbox.jar"
 & "$app\runtime\bin\javac.exe" -encoding UTF-8 -cp "$app\framework.jar;$app\freeplanelauncher.jar;$app\core\org.freeplane.core\lib\*;$PdfBox" -d $classes "$src\Activator.java" "$src\PaperPanel.java" "$src\ReadingNotes.java" "$src\Workspace.java"
 if($LASTEXITCODE){throw 'javac'}
 & "$app\runtime\bin\jar.exe" --create --file "$module\lib\paper.jar" -C $classes .
+if($LASTEXITCODE){throw 'jar'}
 & $Python -B -X utf8 "$src\package.py" icon
+if($LASTEXITCODE){throw 'icon'}
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /codepage:65001 /platform:x64 /optimize+ "/win32icon:$src\papermap.ico" "/out:$app\PaperMap.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$src\PaperMap.cs"
 if($LASTEXITCODE){throw 'csc'}
 & $Python -B -X utf8 "$src\package.py"
