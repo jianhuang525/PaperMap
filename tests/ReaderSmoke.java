@@ -107,7 +107,9 @@ public final class ReaderSmoke {
             Files.write(refs,List.of("PaperMap\t1\ttest","D\tS1\t2\t"+digest+"\t../"+doc.getFileName(),
                 "D\tS2\t2\t"+digest+"\t"+doc,
                 "N\tID_a\t整图定位\tTest\tExample\t"+noteText("　","\\n")+"\t"+zone+"~S2|1|0,0,1,1|R|\t",
-                "N\tID_b\t正文定位\tText\tExample\t\tS1|2|0,0,1,1|H|\t"));
+                "N\tID_b\t正文定位\tText\tExample\t\tS1|2|0,0,1,1|H|.1,.2,.8,.3\t",
+                "D\tCard\t2\t"+digest+"\t../"+doc.getFileName(),
+                "N\tID_title\t文献信息\tTitle\tInfo\t中文摘要\\n译文内容\tCard|1|0,0,1,1|T|~S1|2|0,0,1,1|H|.1,.2,.8,.3\t"));
             SwingUtilities.invokeAndWait(()->{
                 panel=new PaperPanel();panel.setSize(730,800);panel.doLayout();
                 panel.select(map.toFile(),"ID_a","Example");
@@ -120,7 +122,15 @@ public final class ReaderSmoke {
             click("+");waitFor("122%");click("122%");waitFor("100%");
             SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_b","Text"));
             waitFor("2 / 2");waitFor("55%");
-            System.out.println("PASS: source, sections, paging, 55% default, focus, fit and node change");
+            SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_title","Title"));
+            waitFor("2 / 2");
+            SwingUtilities.invokeAndWait(()->{
+                if(lookup(panel,"高亮").isEnabled())throw new AssertionError("Overview still has highlight");
+            });
+            click("原页");waitFor("2 / 2");click("定位");
+            SwingUtilities.invokeAndWait(()->panel.select(map.toFile(),"ID_b","Text"));
+            waitFor("高亮");
+            System.out.println("PASS: source, sections, zoom, abstract page and scoped highlights");
         }finally{
             if(panel!=null)SwingUtilities.invokeAndWait(()->panel.close());
             for(Path current:List.of(base,dir,doc,refs))current.toFile().deleteOnExit();

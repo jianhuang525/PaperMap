@@ -26,7 +26,17 @@ final class PaperPanel extends JPanel {
     static final double[] ALL={0,0,1,1};
     record Source(String id,int pages,String sha,Path file){}
     record Zone(String sid,int page,double[] clip,String type,List<double[]> marks){}
-    record Entry(String mode,String title,String desc,String notes,List<Zone> zones,String quote){}
+    record Entry(String mode,String title,String desc,String notes,List<Zone> zones,String quote){
+        boolean abstractView(){
+            return mode.equals("文献信息") || mode.equals("摘要") ||
+                (mode.equals("正文定位") && (title.strip().equals("摘要") || notes.startsWith("中文摘要\n")));
+        }
+        boolean hasTranslation(){return abstractView() && notes.startsWith("中文摘要\n");}
+        Zone primary(){
+            if(abstractView())for(Zone z:zones)if(!z.sid.equals("Card"))return z;
+            return zones.get(0);
+        }
+    }
     record Sheet(Zone z,BufferedImage image){}
     record Library(Map<String,Source> files,Map<String,Entry> entries){}
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"PaperMap-PDF");t.setDaemon(true);return t;});
@@ -167,11 +177,11 @@ final class PaperPanel extends JPanel {
         int col=w>Workspace.u(593)?2:1;
         boolean slim=w<Workspace.u(337);
         String style=col+":"+slim;
+        if((!style.equals(lastLayout)||current!=null&&current.abstractView())&&!title.getText().isEmpty())heading(title.getText());
         if(!style.equals(lastLayout)){
             lastLayout=style;
             readerControls.setLayout(new GridLayout(col==2?1:2,col,4,1));
             fit.setVisible(!slim);
-            if(!title.getText().isEmpty())heading(title.getText());
             sections.setLayout(new GridLayout(slim?2:1,slim?2:4,4,4));
             beforeFigure.setText(slim?"‹ 图":"上一图");afterFigure.setText(slim?"图 ›":"下一图");
             for(JButton btn:List.of(back,full,prev,next,counter,minus,percent,plus,overlay,open,beforeFigure,afterFigure))
@@ -278,7 +288,9 @@ final class PaperPanel extends JPanel {
         prev.setEnabled(ok&&page>1);next.setEnabled(ok&&page<f.pages);
         full.setEnabled(ok&&!original);back.setEnabled(manual?map!=null:current!=null&&!current.zones.isEmpty());
         for(AbstractButton b:List.of(minus,plus,fit,overlay,counter,percent))b.setEnabled(ok);
+        overlay.setEnabled(ok && !current.abstractView());
         minus.setEnabled(ok&&zoom>.55);plus.setEnabled(ok&&zoom<3.5);
+        overlay.setVisible(current==null || !current.abstractView());
         on(back,ok&&!original&&!manual);on(full,ok&&original);
         layoutReader();
         counter.setText(ok?page+" / "+f.pages:"—");
@@ -287,11 +299,19 @@ final class PaperPanel extends JPanel {
     }
     private void heading(String s){
         String t=s.replace('\n',' ').strip();title.setText(t);title.setToolTipText(t);
-        title.setMinimumSize(new Dimension(100,30));
+        boolean overview=current!=null&&current.abstractView();
         int w=Math.max(getWidth()-45,250);
         int lines=Math.min(3,Math.max(1,(int)Math.ceil(title.getFontMetrics(title.getFont()).stringWidth(t)/(double)(w*.92))));
         int h=lines*title.getFontMetrics(title.getFont()).getHeight()+12;
+        if(overview){
+            title.setPreferredSize(null);
+            title.setSize(w,Short.MAX_VALUE);
+            h=title.getPreferredSize().height+4;
+        }
+        title.setMinimumSize(new Dimension(100,overview?h:30));
         title.setMaximumSize(new Dimension(9000,h));title.setPreferredSize(new Dimension(278,h));title.setCaretPosition(0);
+        title.getParent().invalidate();
+        revalidate();
     }
     private static double[] rect(String a){
         double[] v=Arrays.stream(a.split(",")).mapToDouble(Double::parseDouble).toArray();
@@ -375,7 +395,7 @@ final class PaperPanel extends JPanel {
         if(current==null)return;
         if(manual){manual=false;File f=map;map=null;select(f,last,labelText);return;}
         original=false;zoom=DEFAULT_ZOOM;visible=current.zones;here="整图";
-        if(!visible.isEmpty()){sid=visible.get(0).sid;page=visible.get(0).page;}
+        if(!visible.isEmpty()){Zone z=current.primary();sid=z.sid;page=z.page;}
         render(true);
     }
     private void pageAt(int n){
@@ -462,9 +482,11 @@ final class PaperPanel extends JPanel {
         tracking=true;paper.removeAll();int width=available();
         sectionAt.clear();sectionSource.clear();
         boolean linked=sections.isVisible();
+        boolean overview=!original && current.abstractView();
         for(Sheet s:shots){
             Zone z=s.z;
             String label=(z.sid.equals("S1")?"主文":z.sid.equals("S2")?"补充材料":"PDF")+"   ·   第 "+z.page+" 页";
+            if(overview)label=z.sid.equals("Card")?"文献信息":"摘要原文   ·   "+label;
             String part=z.type.startsWith("C")?"原图注":z.type.startsWith("R")?"对应正文":"整图";
             if(linked){
                 String head=switch(z.type){
@@ -476,7 +498,7 @@ final class PaperPanel extends JPanel {
                 };
                 label=head+"   /   "+label;
             }
-            if(!z.marks.isEmpty()&&overlay.isSelected()&&z.type.equals("B"))label+="     橙框为所选子图";
+            if(!overview&&!z.marks.isEmpty()&&overlay.isSelected()&&z.type.equals("B"))label+="     橙框为所选子图";
             JLabel cap=label(label,12,true,DIM);cap.setAlignmentX(0f);paper.add(cap);paper.add(Box.createVerticalStrut(6));
             if(linked)pin(part,cap,z);
             Surface surface=new Surface(s,width,zoom);surface.setAlignmentX(0);paper.add(surface);
@@ -493,7 +515,9 @@ final class PaperPanel extends JPanel {
             if(current.mode.equals("整图定位"))details("子图说明",current.desc,false,width);
             if(current.mode.equals("附表"))details("表格说明",current.desc,false,width);
             boolean hasReading=current.mode.equals("附表")||current.mode.equals("整图定位");
-            if(!hasReading || !structuredNotes(width))
+            if(current.hasTranslation())
+                details("中文摘要",current.notes.substring("中文摘要\n".length()),false,width);
+            else if(!hasReading || !structuredNotes(width))
                 details("核读说明",current.notes,false,width);
             if(current.mode.equals("整图"))details("作者原图注",current.quote,true,width);
             if(current.mode.equals("整图定位"))details("英文图注与原文摘录",current.quote,true,width);
@@ -527,7 +551,7 @@ final class PaperPanel extends JPanel {
             Dimension d=new Dimension(w,(int)Math.ceil(w*ratio));setPreferredSize(d);setMinimumSize(d);setMaximumSize(d);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setToolTipText("双击切换定位与原始页");
-            addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2){if(original&&!manual)focus();else{sid=s.z.sid;pageAt(s.z.page);}}}});
+            addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2){if(original&&!manual)focus();else if(current.abstractView()&&s.z.sid.equals("Card"))pageAt(current.primary().page);else{sid=s.z.sid;pageAt(s.z.page);}}}});
         }
         protected void paintComponent(Graphics g){
             Graphics2D gg=(Graphics2D)g.create();
@@ -536,7 +560,7 @@ final class PaperPanel extends JPanel {
             double[] a=s.z.clip;int iw=s.image.getWidth(),ih=s.image.getHeight();
             gg.drawImage(s.image,0,0,getWidth(),getHeight(),(int)Math.round(a[0]*iw),(int)Math.round(a[1]*ih),(int)Math.round(a[2]*iw),(int)Math.round(a[3]*ih),null);
             double sx=getWidth()/(a[2]-a[0]),sy=getHeight()/(a[3]-a[1]);
-            if(overlay.isSelected())for(Zone markZone:(original?current.zones:List.of(s.z))){
+            if(overlay.isSelected() && !current.abstractView())for(Zone markZone:(original?current.zones:List.of(s.z))){
               if(!markZone.sid.equals(s.z.sid)||markZone.page!=s.z.page)continue;
               for(double[] r:markZone.marks){
                 double x=(r[0]-a[0])*sx,y=(r[1]-a[1])*sy,w=(r[2]-r[0])*sx,h=(r[3]-r[1])*sy;
